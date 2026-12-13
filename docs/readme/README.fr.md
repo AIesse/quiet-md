@@ -6,7 +6,7 @@
 </p>
 
 <p align="center">
-  <b>Synchronisez gratuitement avec votre propre compte Cloudflare</b> : sans carte bancaire, et le téléphone comme le web s’y connectent. <a href="../../cloud/selfhost/README.md">Auto-hébergement en un clic →</a>
+  <b>Synchronisez gratuitement avec votre propre compte Cloudflare</b> : sans carte bancaire, et le web s’y connecte aussi. <a href="../../cloud/selfhost/README.md">Auto-hébergement en un clic →</a>
 </p>
 
 <p align="center">
@@ -142,7 +142,7 @@ Au premier lancement, Quiet ouvre directement un dossier **Quiet Notes** dans vo
 Vous préférez ne pas utiliser de compte Quiet ? Installez le service de synchronisation de Quiet sur votre propre compte Cloudflare. L'offre gratuite suffit, il n'y a ni compte Quiet ni connexion Google, et vos fichiers ne passent que par votre compte.
 
 1. Dans Quiet sur un ordinateur, ouvrez Réglages › Synchronisation › **Votre propre serveur** › Déployer sur Cloudflare. **Ouvrir Cloudflare** crée un jeton d'API avec les bonnes autorisations déjà remplies. Collez-le et choisissez **Déployer**. Une vingtaine de secondes plus tard, cet ordinateur est connecté.
-2. Pour un téléphone, choisissez **Ajouter un appareil** sur l'ordinateur et scannez le QR code avec l'appareil photo. Sur un autre ordinateur, collez le lien d'Ajouter un appareil dans la même page.
+2. Sur un autre ordinateur, choisissez **Ajouter un appareil** sur celui-ci et collez son lien dans la même page.
 
 En Chine continentale, `workers.dev` est inaccessible : au déploiement, indiquez un nom d'hôte d'un domaine que vous avez sur Cloudflare. En ligne de commande : `quiet sync deploy --token-stdin < token.txt`, puis `quiet sync pair`. Il existe aussi un bouton [Deploy to Cloudflare](https://deploy.workers.cloudflare.com/?url=https://github.com/s1dashu/quiet-md/tree/main/cloud/selfhost), et les détails sont dans [cloud/selfhost](../../cloud/selfhost/README.md).
 
@@ -174,7 +174,7 @@ Merci à toutes les personnes qui ont contribué à construire Quiet. Les issues
 
 ## Dernières mises à jour
 
-- **0.2.12** (13 déc) : une ligne [TOC] affiche la table des matières ; marquez où vous en êtes ; le texte de droite à gauche (arabe et autres) s'affiche correctement ; nouveaux réglages d'édition optionnels ; plus rien ne sort de l'écran dans une fenêtre étroite.
+- **0.2.12** (14 déc) : une ligne [TOC] affiche la table des matières ; marquez où vous en êtes ; le texte de droite à gauche (arabe et autres) s'affiche correctement ; nouveaux réglages d'édition optionnels ; plus rien ne sort de l'écran dans une fenêtre étroite.
   - **Écriture** : trois interrupteurs dans Réglages › Édition, désactivés par défaut : calculer après = (#570), curseur fluide (#672) et numéros de page à l'impression ou à l'export PDF (#689) ; une ligne contenant seulement [TOC] affiche la table des matières (#709) ; les formules en ligne prennent la taille du texte autour (#677).
   - **Lecture** : « … » › Affichage › Marquer la position, avec Revenir au repère une fois défilé (#710) ; quitter garde la position de lecture (#680) ; le menu « … » a deux niveaux au plus.
   - **Mise en page** : en texte de droite à gauche, citations, encadrés et puces passent à droite, le code reste de gauche à droite et les exports gardent la direction ; ouvrir la barre latérale près du bord droit ne pousse plus la fenêtre hors de l'écran, et la barre flottante d'un volet étroit range ce qui ne tient pas dans Plus (#697) ; la barre latérale glisse avec Animation sur Élevée.

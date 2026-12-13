@@ -6,7 +6,7 @@
 </p>
 
 <p align="center">
-  <b>Sync free through your own Cloudflare account</b>: no credit card, and your phone and the web connect too. <a href="cloud/selfhost/README.md">Self-hosting in one click →</a>
+  <b>Sync free through your own Cloudflare account</b>: no credit card, and the web connects too. <a href="cloud/selfhost/README.md">Self-hosting in one click →</a>
 </p>
 
 <p align="center">
@@ -175,7 +175,7 @@ Claude Code: `claude plugin marketplace add s1dashu/quiet-md`, then `claude plug
 Prefer not to use a Quiet account? Put Quiet's sync service on your own Cloudflare account. The free plan is enough, there's no Quiet account or Google sign-in, and your files only pass through your account.
 
 1. In Quiet on a computer, open Settings › Sync › **Your own server** › Deploy to Cloudflare. **Open Cloudflare** makes an API token with the right permissions filled in. Paste it and choose **Deploy**. It takes about 20 seconds, and this computer is then connected.
-2. On a phone, choose **Add Device** on the computer and scan the QR code with the Camera. On another computer, paste the link Add Device gives into the same page.
+2. On another computer, choose **Add Device** on this one and paste the link it gives into the same page.
 
 In mainland China, enter a hostname on a domain you have on Cloudflare when deploying, because `workers.dev` can't be reached there. From the command line: `quiet sync deploy --token-stdin < token.txt`, then `quiet sync pair`. There's also a [Deploy to Cloudflare](https://deploy.workers.cloudflare.com/?url=https://github.com/s1dashu/quiet-md/tree/main/cloud/selfhost) button, and the details are in [cloud/selfhost](cloud/selfhost/README.md).
 
@@ -207,7 +207,7 @@ Thanks to everyone who has helped build Quiet. Issues are welcome; for now we pr
 
 ## Recent updates
 
-- **0.2.12** (Dec 13): a [TOC] line shows the contents; mark your reading place; right-to-left text (Arabic and others) laid out properly; new opt-in editing settings; nothing pushed off screen in narrow windows.
+- **0.2.12** (Dec 14): a [TOC] line shows the contents; mark your reading place; right-to-left text (Arabic and others) laid out properly; new opt-in editing settings; nothing pushed off screen in narrow windows.
   - **Writing**: three switches in Settings › Editing, all off by default: work out sums after = (#570), a smooth caret (#672), page numbers when printing or exporting a PDF (#689); a line of only [TOC] shows the document's contents (#709); inline formulas take the size of the words around them (#677).
   - **Reading**: "…" › View › Mark Place, with Back to mark once you scroll away (#710); quitting keeps the place you were reading (#680); the "…" menu is two levels at most, with Keep Window on Top on the first.
   - **Layout**: right-to-left text gets its quotes, callouts and list markers on the right, code stays left-to-right, and exports carry the direction; opening the sidebar by the screen's right edge no longer pushes the window off screen, and a narrow pane's floating toolbar puts what doesn't fit into More (#697); the sidebar slides with Animation on High.

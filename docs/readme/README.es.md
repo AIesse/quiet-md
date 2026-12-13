@@ -6,7 +6,7 @@
 </p>
 
 <p align="center">
-  <b>Sincroniza gratis con tu propia cuenta de Cloudflare</b>: sin tarjeta de crédito, y el móvil y la web también se conectan. <a href="../../cloud/selfhost/README.md">Alójalo tú mismo en un clic →</a>
+  <b>Sincroniza gratis con tu propia cuenta de Cloudflare</b>: sin tarjeta de crédito, y la web también se conecta. <a href="../../cloud/selfhost/README.md">Alójalo tú mismo en un clic →</a>
 </p>
 
 <p align="center">
@@ -142,7 +142,7 @@ En el primer arranque, Quiet abre directamente una carpeta **Quiet Notes** en tu
 ¿Prefieres no usar una cuenta de Quiet? Pon el servicio de sincronización de Quiet en tu propia cuenta de Cloudflare. El plan gratuito basta, no hace falta cuenta de Quiet ni inicio de sesión con Google, y tus archivos solo pasan por tu cuenta.
 
 1. En Quiet, en un ordenador, abre Ajustes › Sincronización › **Tu propio servidor** › Desplegar en Cloudflare. **Abrir Cloudflare** crea un token de API con los permisos ya puestos. Pégalo y elige **Desplegar**. Tarda unos 20 segundos y el ordenador queda conectado.
-2. Para un móvil, elige **Añadir dispositivo** en el ordenador y escanea el código QR con la cámara. En otro ordenador, pega en la misma página el enlace que da Añadir dispositivo.
+2. En otro ordenador, elige **Añadir dispositivo** en este y pega en la misma página el enlace que da.
 
 En China continental, `workers.dev` no es accesible: al desplegar, indica un nombre de host de un dominio que tengas en Cloudflare. Desde la línea de comandos: `quiet sync deploy --token-stdin < token.txt` y luego `quiet sync pair`. También hay un botón [Deploy to Cloudflare](https://deploy.workers.cloudflare.com/?url=https://github.com/s1dashu/quiet-md/tree/main/cloud/selfhost), y los detalles están en [cloud/selfhost](../../cloud/selfhost/README.md).
 
@@ -174,7 +174,7 @@ Gracias a todas las personas que han ayudado a construir Quiet. Los issues son b
 
 ## Novedades recientes
 
-- **0.2.12** (13 dic): una línea [TOC] muestra el índice; marca por dónde lees; el texto de derecha a izquierda (árabe y otros) se ve bien; nuevos ajustes de edición opcionales; nada se sale de la pantalla en ventanas estrechas.
+- **0.2.12** (14 dic): una línea [TOC] muestra el índice; marca por dónde lees; el texto de derecha a izquierda (árabe y otros) se ve bien; nuevos ajustes de edición opcionales; nada se sale de la pantalla en ventanas estrechas.
   - **Escritura**: tres interruptores en Ajustes › Edición, desactivados por defecto: calcular sumas tras = (#570), cursor suave (#672) y números de página al imprimir o exportar a PDF (#689); una línea con solo [TOC] muestra el índice del documento (#709); las fórmulas en línea toman el tamaño del texto que las rodea (#677).
   - **Lectura**: «…» › Ver › Marcar posición, con Volver a la marca al desplazarte (#710); al salir se guarda dónde leías (#680); el menú «…» tiene como mucho dos niveles.
   - **Diseño**: en texto de derecha a izquierda, citas, avisos y viñetas van a la derecha, el código sigue de izquierda a derecha y las exportaciones llevan la dirección; abrir la barra lateral junto al borde derecho ya no saca la ventana de la pantalla, y la barra flotante de un panel estrecho pasa lo que no cabe a Más (#697); la barra lateral se desliza con Animación en Alta.
