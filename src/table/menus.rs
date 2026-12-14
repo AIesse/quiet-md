@@ -122,34 +122,21 @@ pub(crate) fn find_bar(v: &TableView, cx: &Context<TableView>) -> Option<AnyElem
         .child(mini_btn("tb-find-close", "x").on_click(cx.listener(|v, _, window, cx| v.close_find(window, cx))))).into_any_element())
 }
 
-/// Rows are ticked: how many, and what can be done with them. In an agent's panel also cells or
-/// columns picked, with 问 Codex at the right end (`crate::agent_panel`; the desktop has none).
-pub(crate) fn selection_bar(v: &TableView, t: &Table, cx: &Context<TableView>) -> Option<AnyElement> {
+/// Rows are ticked: how many, and what can be done with them.
+pub(crate) fn selection_bar(v: &TableView, cx: &Context<TableView>) -> Option<AnyElement> {
     let n = v.rows_sel.len();
-    let agent = crate::agent_panel::available();
-    let ask = || crate::agent_panel::ask_button("tb-sel-ask", crate::agent_panel::host_name()).on_click(cx.listener(|v, _, _, cx| if let Some(p) = ask_pick(v, cx) { cx.emit(TableEvent::Ask(p)); }));
     let sep = || div().w(px(1.)).h(px(16.)).bg(Theme::line_divider());
-    if n == 0 {
-        if !agent { return None; }
-        // cells or columns picked: what they are, and 问 Codex
-        let what = if !v.col_sel.is_empty() { let k = v.col_sel.len(); crate::localized_count!(k, "已选 {k} 列", "{k} column selected", "{k} columns selected") } else {
-            let k = t.view(v.view).map_or(0, |view| v.sel_cells(t, &v.cols(t, view)).iter().map(Vec::len).sum::<usize>());
-            if k < 2 { return None; }
-            crate::localized_count!(k, "已选 {k} 个单元格", "{k} cell selected", "{k} cells selected")
-        };
-        return Some(div().absolute().bottom(px(16.)).left_0().right_0().flex().justify_center().child(crate::agent_panel::table_ask_bar("tb-cellbar", what, ask())).into_any_element());
-    }
+    if n == 0 { return None; }
     let btn = |id: &'static str, glyph: &'static str, text: &str, danger: bool| ghost_btn(id, glyph, label(text)).variant(if danger { crate::design::ButtonVariant::Destructive } else { crate::design::ButtonVariant::Ghost });
     Some(div().absolute().bottom(px(16.)).left_0().right_0().flex().justify_center().child(crate::design::Popover::new("tb-selbar").occlude().h(px(44.)).px(px(12.)).flex().items_center().gap(px(8.))
         .child(div().text_color(Theme::text()).child(crate::localized_count!(n, "已选 {n} 条记录", "{n} record selected", "{n} records selected")))
         .child(sep())
         .child(btn("tb-sel-dup", "copy", "创建副本", false).on_click(cx.listener(|v, _, _, cx| { let (tid, ids) = (v.table, v.rows_sel.iter().copied().collect::<Vec<_>>()); v.edit(cx, |d| d.duplicate_records(tid, &ids)); })))
         .child(btn("tb-sel-del", "bin", "删除", true).on_click(cx.listener(|v, _, window, cx| delete_rows(v, window, cx))))
-        .child(btn("tb-sel-none", "x", "取消选择", false).on_click(cx.listener(|v, _, _, cx| { v.rows_sel.clear(); cx.notify(); })))
-        .when(agent, |d| d.child(sep()).child(ask()))).into_any_element())
+        .child(btn("tb-sel-none", "x", "取消选择", false).on_click(cx.listener(|v, _, _, cx| { v.rows_sel.clear(); cx.notify(); })))).into_any_element())
 }
 
-/// The selection as 问 Codex quotes it (`agent_panel::TablePick`): ticked rows with the columns in
+/// The selection as an agent's context quotes it (`agent_panel::TablePick`): ticked rows with the columns in
 /// sight, else the columns picked down every row of the view, else the cell range.
 pub(crate) fn ask_pick(v: &TableView, cx: &App) -> Option<crate::agent_panel::TablePick> {
     let st = v.state.read(cx);

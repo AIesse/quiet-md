@@ -68,8 +68,6 @@ pub enum BoardEvent {
     /// A link of the board that leads out of it (`links::open`): a `quietmd://` link
     /// (another board, document or folder) or a relative one, for the window to follow.
     OpenLink(String),
-    /// 问 Codex (an agent's panel): the selected elements, for the page to quote with where they are.
-    Ask(Vec<crate::agent_panel::BoardItem>),
 }
 
 /// Room the chrome takes from the canvas edges when fitting (screen px):

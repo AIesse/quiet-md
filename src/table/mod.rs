@@ -33,6 +33,7 @@ pub fn blank_base() -> Base { Base::blank_named(field::now(), crate::settings::t
 pub use fdl_core::table::View;
 /// 记录详情's open notes, one document with the windows showing them as pages (#488).
 pub(crate) use notes::{editors as note_editors, save as save_notes};
+pub(crate) use menus::ask_pick;
 
 use crate::input::{TextField, TextFieldEvent};
 use gpui::prelude::FluentBuilder;
@@ -397,8 +398,6 @@ pub enum TableEvent {
     NoteSaved(Box<NoteSaved>),
     /// A short note for the page around it to show (a link that does not open).
     Toast(&'static str),
-    /// 问 Codex (an agent's panel): the selection, for the page to quote into the conversation with where it is.
-    Ask(crate::agent_panel::TablePick),
 }
 
 /// A note as its save left it, for the rows that list it.
@@ -953,7 +952,7 @@ impl Render for TableView {
         let main = grid::render(self, base, t, v, window, cx);
         let side = self.expanded.and_then(|r| t.record(r)).map(|r| record::render(self, base, t, v, r, window, cx));
         let body = div().flex_1().min_h_0().flex()
-            .child(div().relative().flex_1().min_w_0().h_full().flex().flex_col().child(main).children(menus::find_bar(self, cx)).children(menus::selection_bar(self, t, cx)))
+            .child(div().relative().flex_1().min_w_0().h_full().flex().flex_col().child(main).children(menus::find_bar(self, cx)).children(menus::selection_bar(self, cx)))
             .children(side)
             .children(notes::ask(self, window, cx))
             .children(pages_ask::render(self, window, cx));

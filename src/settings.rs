@@ -287,6 +287,11 @@ pub struct Preferences {
     /// choosing it, so that key is no longer read.
     #[serde(rename = "check_spelling")]
     pub spell_check: bool,
+    /// 编辑 › 划选自动作为上下文 (only in an agent's panel, agent_panel.rs): what is selected goes to
+    /// the agent as context. On by default.
+    pub live_context: bool,
+    /// The panel has said once that the selection goes along (`live_context`).
+    pub live_context_hinted: bool,
     /// 拼写和语法 › 检查语法 (macOS): grammar issues get a green one. Off by default, as TextEdit's
     /// 同时检查语法 is.
     pub grammar_check: bool,
@@ -427,7 +432,7 @@ fn system_lang() -> Lang {
 impl Default for Preferences {
     fn default() -> Self {
         let lang = system_lang();
-        Preferences { theme: String::new(), feishu: true, english: lang != Lang::Zh, language: lang.code().into(), remote_images: true, quick_hotkey: true, auto_update: true, usage_stats: None, crash_reports: true, appearance: String::new(), seen_version: String::new(), update_offered: String::new(), close_to_tray: true, tray_hinted: false, motion: String::new(), new_default: String::new(), last_new: String::new(), search_engine: String::new(), start_folder: false, browser: String::new(), opaque_window: false, emoji_style: String::new(), hide_outline: false, outline_right: false, profile_name: String::new(), profile_avatar: String::new(), comment_pane: String::new(), sidebar_closed: false, ui_font: String::new(), ui_family: String::new(), doc_family: String::new(), code_family: String::new(), doc_size: String::new(), line_height: String::new(), para_gap: String::new(), title_size: String::new(), page_width: String::new(), migrate_later: 0, find_regex: false, backspace_to_title: true, cjk_spacing: false, font_favorites: vec![], recent_doc_fonts: vec![], recent_ui_fonts: vec![], recent_code_fonts: vec![], quick_note_folder: String::new(), quick_note_path: String::new(), quick_note_name: String::new(), quick_note_drop_empty: false, sync_proxy: String::new(), typewriter: false, paragraph_focus: false, insert_menu: String::new(), link_schemes: vec![], vim: false, vim_ime: true, spell_check: false, grammar_check: false, spell_lang: String::new(), doc_info: false, doc_props: false, smooth_caret: false, page_numbers: false, image_width: String::new(), image_align: String::new(), code_wrap: false, code_indent: String::new(), md_shortcuts: true, auto_pair: false, smart_punct: false, calc: false, paste_plain: false, custom_colors: vec![], last_colors: None, color_presets: vec![], board_top_picks: Default::default(), board: Default::default() }
+        Preferences { theme: String::new(), feishu: true, english: lang != Lang::Zh, language: lang.code().into(), remote_images: true, quick_hotkey: true, auto_update: true, usage_stats: None, crash_reports: true, appearance: String::new(), seen_version: String::new(), update_offered: String::new(), close_to_tray: true, tray_hinted: false, motion: String::new(), new_default: String::new(), last_new: String::new(), search_engine: String::new(), start_folder: false, browser: String::new(), opaque_window: false, emoji_style: String::new(), hide_outline: false, outline_right: false, profile_name: String::new(), profile_avatar: String::new(), comment_pane: String::new(), sidebar_closed: false, ui_font: String::new(), ui_family: String::new(), doc_family: String::new(), code_family: String::new(), doc_size: String::new(), line_height: String::new(), para_gap: String::new(), title_size: String::new(), page_width: String::new(), migrate_later: 0, find_regex: false, backspace_to_title: true, cjk_spacing: false, font_favorites: vec![], recent_doc_fonts: vec![], recent_ui_fonts: vec![], recent_code_fonts: vec![], quick_note_folder: String::new(), quick_note_path: String::new(), quick_note_name: String::new(), quick_note_drop_empty: false, sync_proxy: String::new(), typewriter: false, paragraph_focus: false, insert_menu: String::new(), link_schemes: vec![], vim: false, vim_ime: true, spell_check: false, live_context: true, live_context_hinted: false, grammar_check: false, spell_lang: String::new(), doc_info: false, doc_props: false, smooth_caret: false, page_numbers: false, image_width: String::new(), image_align: String::new(), code_wrap: false, code_indent: String::new(), md_shortcuts: true, auto_pair: false, smart_punct: false, calc: false, paste_plain: false, custom_colors: vec![], last_colors: None, color_presets: vec![], board_top_picks: Default::default(), board: Default::default() }
     }
 }
 
@@ -2206,7 +2211,13 @@ impl Workspace {
                     switch("pref-smart-punct", p.smart_punct).on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.smart_punct = !p.smart_punct, cx)))).into_any_element(),
                 row(tr("输入算式得出结果", "Work out sums"), desc(tr("在算式后面输入 = 时补上结果，如 3.14*2.5+144^0.5=。支持加减乘除、乘方（开方写 ^0.5 或 √）和括号，代码里不算。", "Typing = after a sum adds its answer, as in 3.14*2.5+144^0.5=. Takes + - * /, powers (a root is ^0.5 or √) and brackets; not in code.")),
                     switch("pref-calc", p.calc).on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.calc = !p.calc, cx)))).into_any_element(),
-            ].into_iter().chain((!ios).then(|| {
+            ].into_iter().chain(crate::agent_panel::embedded().then(|| {
+                // in an agent's panel: the selection is the context (2026-12-14), and this turns it off
+                let host = crate::agent_panel::host_name();
+                let key = if cx.platform_info().is_mac() { "⌘" } else { "Ctrl" };
+                row(tr("划选自动作为上下文", "Selection as context"), Some(crate::localized_format!("选中的文字、表格和画板内容会自动交给 {}，按住 {} 再选可以附上多段。关闭后 {} 只知道打开的是哪篇文档。", "What you select in text, tables and boards goes to {} as context; hold {} to add more. When off, {} only knows which document is open.", host, key, host).into()),
+                    switch("pref-live-context", p.live_context).on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.live_context = !p.live_context, cx)))).into_any_element()
+            })).chain((!ios).then(|| {
                 // The "/" and "+" menus as a list or every block at once in columns (2026-12-11, from X feedback).
                 row(tr("插入菜单样式", "Insert menu style"), desc(tr("输入「/」或点块左侧的「+」时，可插入的块按列表显示，或按类别分列平铺、一屏看全。平铺时接着输入文字仍是单列筛选结果。", "How the blocks you can insert show after “/” or the “+” beside a block: a list, or tiled in columns by kind, all at once. Typing to filter still gives one list.")),
                     segmented("pref-insert-menu", &[tr("列表", "List"), tr("平铺", "Tiles")], usize::from(p.insert_menu == "tiles"),

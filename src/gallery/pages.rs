@@ -715,19 +715,24 @@ fn text_toolbar(id: &'static str, pressed: [bool; 6], open: Option<usize>, live:
         .child(Button::ghost((id, 22usize)).sized(ButtonSize::Sm).editor_icon("layout-grid").has_popup().selected(open == Some(3)))
 }
 
-/// The same in an agent's panel: ending in |, 问 Codex, the primary button (editor/agent_note.rs).
-fn agent_toolbar(id: &'static str, host: &str, cx: &mut Cx) -> crate::design::Toolbar {
-    use crate::design::{ButtonGroup, ButtonGroupSeparator, Toggle, Toolbar};
-    const MARKS: [&str; 6] = ["bold", "strikethrough", "italic", "underline", "link", "code"];
-    let trigger = |k: usize, ic: &'static str| Button::ghost((id, k)).sized(ButtonSize::Sm).editor_icon(ic).icon_end("chevron-down");
-    let mut bar = Toolbar::new(id).child(trigger(0, "type")).child(ButtonGroupSeparator::new()).child(trigger(1, "align-left")).child(ButtonGroupSeparator::new());
-    for (i, ic) in MARKS.iter().enumerate() { bar = bar.child(Toggle::new((id, 10 + i)).editor_icon(*ic)); }
-    let a = div().size(px(20.)).rounded(px(2.)).flex().items_center().justify_center().text_size(px(16.)).text_color(color::foreground()).child("A");
-    bar.child(ButtonGroup::new().child(Button::ghost((id, 20usize)).sized(ButtonSize::Sm).child(a)).child(Button::ghost((id, 21usize)).sized(ButtonSize::Sm).icon("chevron-down")))
-        .child(ButtonGroupSeparator::new())
-        .child(Button::ghost((id, 22usize)).sized(ButtonSize::Sm).editor_icon("layout-grid"))
-        .child(ButtonGroupSeparator::new())
-        .child(crate::agent_panel::ask_button((id, 23usize), host).on_click(says(cx, "问：选中的文字引用到对话里")))
+/// 已附给 Claude：N 段 (agent_panel.rs), at an agent panel's foot: a click lists what is attached,
+/// × lets one go, 全部清除 all; here the three passages come back when all are gone.
+fn attached_bar(g: &mut Gallery, cx: &mut Cx) -> AnyElement {
+    let items: Vec<(String, String)> = [("a", "Quiet · 周报 #3"), ("b", "Quiet · 书单 · 2 行"), ("c", "Quiet · 草图 · 3 个元素")].iter()
+        .filter(|(k, _)| !g.is(("live-gone", k.as_bytes()[0] as usize))).map(|(k, t)| (k.to_string(), t.to_string())).collect();
+    let gal = cx.entity().downgrade();
+    let act = std::rc::Rc::new(move |act: crate::agent_panel::BarAct, cx: &mut App| { let _ = gal.update(cx, |g, cx| {
+        use crate::agent_panel::BarAct::*;
+        match act {
+            Toggle => g.flip(("live-open", 0)),
+            Remove(k) => g.flip(("live-gone", k.as_bytes()[0] as usize)),
+            Clear => { g.on.retain(|k| k.0 != "live-gone" && k.0 != "live-open") }
+        }
+        if ["a", "b", "c"].iter().all(|k| g.is(("live-gone", k.as_bytes()[0] as usize))) { g.on.retain(|k| k.0 != "live-gone") }
+        cx.notify()
+    }); });
+    let open = g.is(("live-open", 0));
+    div().w(px(300.)).h(px(190.)).flex().flex_col().justify_end().items_center().child(crate::agent_panel::bar_view(open, &items, "Claude", act)).into_any_element()
 }
 
 pub fn toolbars(g: &mut Gallery, _w: &mut Window, cx: &mut Cx) -> Div {
@@ -765,10 +770,7 @@ pub fn toolbars(g: &mut Gallery, _w: &mut Window, cx: &mut Cx) -> Div {
         .child(item("Toggle（sm）", toggles))
         .child(item("ToggleGroup（单选：方向键在组内走、↩ 选中）/ 连成一组、方向键直接选（RadioGroup）", groups))
         .child(item("块手柄（点一下 = 菜单开着）", handles))
-        .child(item("Agent 面板里的工具条（最右是主按钮 问 Codex）", agent_toolbar("tba", "Codex", cx)))
-        .child(item("Agent 面板 · 数据表选中格子 / 画板选中元素（问 Codex）", div().flex().items_center().gap(px(16.))
-            .child(crate::agent_panel::table_ask_bar("tb-agent-cells", "已选 6 个单元格".into(), crate::agent_panel::ask_button("tb-agent-cells-ask", "Codex").on_click(says(cx, "问：选中的格子作为 Markdown 表格引用到对话里"))))
-            .child(crate::design::Toolbar::new("tb-agent-board").child(crate::agent_panel::ask_button("tb-agent-board-ask", "Codex").on_click(says(cx, "问：选中元素的文字和 id 引用到对话里"))))));
+        .child(item("Agent 面板底部 · 已附给 Claude（点开看、× 去掉一段、全部清除）", attached_bar(g, cx)));
     let t = |id: &'static str| Toggle::new(id).editor_icon("bold");
     let still = row()
         .child(item("Toggle sm · 关 / 开 / 不可用 / 开且不可用", div().flex().gap(px(8.)).child(t("ts0")).child(t("ts1").pressed(true)).child(t("ts2").disabled(true)).child(t("ts3").pressed(true).disabled(true))))
@@ -780,7 +782,6 @@ pub fn toolbars(g: &mut Gallery, _w: &mut Window, cx: &mut Cx) -> Div {
         .child(item("工具条 · 粗体开着", text_toolbar("tbs0", [true, false, false, false, false, false], None, None, cx)))
         .child(item("工具条 · T▾ 展开", text_toolbar("tbs1", [false; 6], Some(0), None, cx)))
         .child(item("工具条 · A▾ 展开", text_toolbar("tbs2", [false; 6], Some(2), None, cx)))
-        .child(item("Agent 面板 · 在 Claude 里", agent_toolbar("tbc", "Claude", cx)))
         .child(item("块手柄 · 普通 / 菜单开着 / 空行 + / + 菜单开着", div().flex().items_center().gap(px(16.))
             .child(block_handle(910, Some(crate::editor_ui::icon("list", 12., crate::editor::overlays::kind_color(&crate::model::BlockKind::Bullet))), 42., false))
             .child(block_handle(911, Some(crate::editor_ui::icon("list", 12., crate::editor::overlays::kind_color(&crate::model::BlockKind::Bullet))), 42., true))

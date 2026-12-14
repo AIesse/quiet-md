@@ -774,7 +774,7 @@ impl Editor {
                     .on_mouse_down(MouseButton::Left, cx.listener(|e, _, window, cx| { cx.stop_propagation(); e.menu = None; e.selection_to_equation(window, cx); }))),
                 Tool::Comment => rows.push(row("tm-comment", "comment", text("评论"), false, false).tip_above(text("评论"), Some(hint("editor::AddComment", "⌘ + Option + M")))
                     .on_mouse_down(MouseButton::Left, cx.listener(|e, _, window, cx| { cx.stop_propagation(); e.menu = None; e.start_comment(window, cx); }))),
-                Tool::Turn | Tool::Color | Tool::More | Tool::Ask | Tool::Rule => {}
+                Tool::Turn | Tool::Color | Tool::More | Tool::Rule => {}
             }
         }
         Popover::new("tb-more-menu")

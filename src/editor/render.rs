@@ -297,6 +297,7 @@ impl R<'_> {
             line_select: visual && self.ed.vim.is_visual_line(),
             highlight: None,
             found: if self.ghost { vec![] } else { self.ed.find_hits(id) },
+            kept: if self.ghost { vec![] } else { self.ed.attached_in(id, &self.units) },
             spelling: if self.ghost { vec![] } else { self.ed.spell_marks(id, text) },
             comments: if self.ghost { vec![] } else { self.ed.comment_runs(id, text) },
             eq_counter: self.eqnos.get(&id).copied().unwrap_or(0),

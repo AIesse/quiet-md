@@ -3123,6 +3123,8 @@ impl Render for Workspace {
             .children(create_menu)
             .children(crumb_menu)
             .children(forced_update)
+            // in an agent's panel: what is attached for Claude (agent_panel.rs)
+            .children(crate::agent_panel::attached_bar(window))
             .children(toast)
             .children(crate::ui::resize_edges(window))
             .children(crate::devtools::frame_probe())

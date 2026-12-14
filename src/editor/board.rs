@@ -85,6 +85,12 @@ impl R<'_> {
 use gpui::prelude::FluentBuilder;
 
 impl Editor {
+    /// The open board, if one is, and the elements selected in it (an agent's context).
+    #[cfg_attr(not(target_family = "wasm"), allow(dead_code))]
+    pub(super) fn board_pick(&self, cx: &App) -> Option<(BlockId, Vec<crate::agent_panel::BoardItem>)> {
+        self.boards.open.as_ref().map(|(id, v, _)| (*id, crate::board::chrome::ask_items(v.read(cx))))
+    }
+
     pub(super) fn open_board(&mut self, id: BlockId, window: &mut Window, cx: &mut Context<Self>) {
         let Some(BlockKind::Board(bd)) = self.core.block(id).map(|b| b.kind.clone()) else { return };
         let key = self.kept_key(id);
@@ -106,10 +112,6 @@ impl Editor {
             }
             // the window's toast (the document's isn't drawn over the board),
             // once this editor is no longer being updated (the workspace clears its toast)
-            BoardEvent::Ask(items) => {
-                let Some(id) = e.boards.open.as_ref().map(|o| o.0) else { return };
-                e.ask_board(id, items.clone(), window, cx);
-            }
             BoardEvent::Toast(tone, msg) => {
                 let (ws, tone, msg) = (window.root::<crate::app::Workspace>().flatten(), *tone, msg.clone());
                 cx.defer(move |cx| { if let Some(ws) = ws { ws.update(cx, |ws, cx| ws.show_toast_kind(tone, &msg, cx)); } });

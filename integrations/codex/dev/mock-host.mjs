@@ -7,7 +7,7 @@
 //
 //   QUIET_BIN=target/release/quiet QUIET_MD_HOME=$(mktemp -d) node integrations/codex/dev/mock-host.mjs --web <web build> [--port 8790]
 //
-// http://127.0.0.1:<port>/            the host page (?open=<doc path> shows one; ?theme=dark; ?lang=en)
+// http://127.0.0.1:<port>/            the host page (?open=<doc path> shows one; ?theme=dark; ?lang=en; ?host=claude)
 // GET  /log                           what happened, JSON: [{ t, kind, data }] (ui/message, context, tools/call …)
 // POST /rpc  {method, params}         a request to the MCP server, answered as it answers (open_in_quiet,
 //                                     which starts the desktop app, is answered by the mock unless --forward-open)
@@ -67,7 +67,7 @@ const HOST = `<!doctype html><meta charset="utf-8"><title>Quiet panel · mock ho
 <iframe id="f" sandbox="allow-scripts allow-same-origin"></iframe>
 <script>
 const q = new URLSearchParams(location.search), f = document.getElementById('f')
-const theme = q.get('theme') || 'light', open = q.get('open')
+const theme = q.get('theme') || 'light', open = q.get('open'), claude = q.get('host') === 'claude'
 const $ = (id) => document.getElementById(id)
 const record = (kind, data) => fetch('/event', { method: 'POST', body: JSON.stringify({ kind, data }) })
 const toApp = (m) => f.contentWindow.postMessage({ jsonrpc: '2.0', ...m }, '*')
@@ -87,8 +87,9 @@ window.addEventListener('message', async (ev) => {
   switch (m.method) {
     case 'ui/initialize':
       record('ui/initialize', p)
-      return reply({ result: { protocolVersion: '2026-01-26', hostInfo: { name: 'mock-host', version: '0' },
-        hostCapabilities: { serverTools: {}, openLinks: {}, logging: {}, updateModelContext: { text: {} }, message: { text: {} }, experimental: { 'openai/message': {}, 'openai/modelContext': {} } },
+      // ?host=claude: answers as Claude does (no drafts; the panel shows what is attached itself)
+      return reply({ result: { protocolVersion: '2026-01-26', hostInfo: { name: claude ? 'claude-mock' : 'mock-host', version: '0' },
+        hostCapabilities: { serverTools: {}, openLinks: {}, logging: {}, updateModelContext: { text: {} }, message: { text: {} }, ...(claude ? {} : { experimental: { 'openai/message': {}, 'openai/modelContext': {} } }) },
         hostContext: { theme, locale: q.get('lang') || navigator.language, displayMode: 'fullscreen', availableDisplayModes: ['inline', 'fullscreen'], platform: 'desktop' } } })
     case 'ui/notifications/initialized':
       record('initialized', {}); initialized = true

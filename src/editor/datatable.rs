@@ -84,6 +84,12 @@ impl R<'_> {
 use gpui::prelude::FluentBuilder;
 
 impl Editor {
+    /// The table with the focus, if one has it, and what is selected in it (an agent's context).
+    #[cfg_attr(not(target_family = "wasm"), allow(dead_code))]
+    pub(super) fn table_pick(&self, window: &Window, cx: &App) -> Option<(BlockId, Option<crate::agent_panel::TablePick>)> {
+        self.datatables.views.iter().find(|(_, (v, _))| v.read(cx).focus.contains_focused(window, cx)).map(|(id, (v, _))| (*id, crate::table::ask_pick(v.read(cx), cx)))
+    }
+
     /// A view for every 数据库 block of the page; views of blocks that are gone are dropped.
     pub(super) fn sync_tables(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // a build without 数据库: no view ever opens its file; the block stays a placeholder
@@ -120,7 +126,6 @@ impl Editor {
                 TableEvent::LibraryChanged => cx.emit(EditorEvent::LibraryChanged),
                 TableEvent::NoteSaved(n) => cx.emit(EditorEvent::NoteSaved(n.clone())),
                 TableEvent::Toast(msg) => e.toast_kind(crate::ui::ToastKind::Info, msg, cx),
-                TableEvent::Ask(p) => e.ask_table(id, p.clone(), cx),
             });
             self.datatables.views.insert(id, (view, sub));
         }
@@ -168,7 +173,6 @@ impl Editor {
             TableEvent::LibraryChanged => cx.emit(EditorEvent::LibraryChanged),
             TableEvent::NoteSaved(n) => cx.emit(EditorEvent::NoteSaved(n.clone())),
             TableEvent::Toast(msg) => e.toast_kind(crate::ui::ToastKind::Info, msg, cx),
-            TableEvent::Ask(p) => e.ask_table(id, p.clone(), cx),
             TableEvent::Shown => {}
         });
         self.datatables.folder_subs.insert(id, folder_sub);

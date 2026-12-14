@@ -390,6 +390,8 @@ pub struct RichTextElement {
     pub highlight: Option<Box<dyn Fn(&str) -> Vec<crate::highlight::Span>>>,
     /// 查找和替换 hits as (range, is_current), tinted over the glyphs.
     pub found: Vec<(Range<usize>, bool)>,
+    /// Passages attached to an agent's context (editor/agent_note.rs), tinted under the glyphs.
+    pub kept: Vec<Range<usize>>,
     /// 拼写和语法检查: (range, grammar) underlined with a wavy line, red for a
     /// misspelling, green for grammar (editor/proof.rs).
     pub spelling: Vec<(Range<usize>, bool)>,
@@ -1350,6 +1352,11 @@ impl Element for RichTextElement {
         for (hi, (_, line)) in layout.lines.iter().enumerate() {
             let tops: Vec<Pixels> = layout.rows.iter().filter(|r| r.hard == hi).map(|r| r.y + r.base_dy).collect();
             clipped(hi, window, &mut |window| { let _ = line.paint_background_rows(o, lh, &tops, align_of(hi, line), Some(bounds), window, cx); });
+        }
+        // the selection's tint, half as strong
+        let kept = { let c = Theme::selection(); gpui::Hsla { a: c.a * 0.5, ..c } };
+        for r in self.kept.iter().flat_map(|r| layout.rects_for(r.clone())) {
+            window.paint_quad(fill(r, kept));
         }
         if let Some(sel) = &self.selection {
             let rects = if self.line_select {

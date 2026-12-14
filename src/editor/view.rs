@@ -382,6 +382,8 @@ pub struct Editor {
     pub(super) cd: super::countdown::CdUi,
     pub(super) boards: super::board::BoardUi,
     pub(super) datatables: super::datatable::DataTablesUi,
+    /// Passages of this page attached to an agent's context, ⌘-selected in its panel (agent_note.rs).
+    pub attached: Vec<Selection>,
     /// A standalone 数据库 (`.sqlite`): its table fills the pane.
     pub table_file: bool,
     /// An `.html` page (#438), at this path: read only, never saved, with 在浏览器中打开 under its title.
@@ -762,6 +764,7 @@ impl Editor {
             cd,
             boards: Default::default(),
             datatables: Default::default(),
+            attached: vec![],
             table_file: false,
             html_file: None,
             btn,

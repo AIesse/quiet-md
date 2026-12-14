@@ -30,6 +30,7 @@ pub(crate) mod color_picker;
 pub mod colors;
 mod context_menu;
 mod controls;
+pub(crate) use controls::ask_items;
 pub(crate) mod convert;
 pub(crate) mod export;
 mod help;
