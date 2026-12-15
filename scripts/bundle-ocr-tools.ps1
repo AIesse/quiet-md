@@ -54,10 +54,27 @@ try {
     if (Test-Path (Join-Path $tessInstall 'tessdata')) {
         Copy-Item (Join-Path $tessInstall 'tessdata') (Join-Path $tessDst 'tessdata') -Recurse -Force
     }
-    if (!(Test-Path (Join-Path $tessDst 'tessdata\chi_sim.traineddata'))) {
-        throw 'chi_sim.traineddata missing from Tesseract install'
+    # Language data is downloaded explicitly: NSIS/7-Zip extraction does not
+    # reliably include chi_sim, and github.com/.../raw returns an LFS pointer.
+    # raw.githubusercontent.com serves the real model (chi_sim ~537 KB, eng ~4 MB).
+    $tessdataDir = Join-Path $tessDst 'tessdata'
+    New-Item -ItemType Directory -Force $tessdataDir | Out-Null
+    # chi_sim is essential. eng is best-effort (the installer's tessdata often
+    # already has it; a failed eng download must not block the whole package).
+    $chi = Join-Path $tessdataDir 'chi_sim.traineddata'
+    if (!(Test-Path $chi) -or (Get-Item $chi).Length -lt 100000) {
+        Write-Output "Downloading chi_sim.traineddata..."
+        Invoke-WebRequest -Uri 'https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/main/chi_sim.traineddata' -OutFile $chi -UseBasicParsing
     }
-    Write-Output "chi_sim.traineddata present."
+    if (!(Test-Path $chi) -or (Get-Item $chi).Length -lt 100000) { throw 'chi_sim.traineddata download failed or is an LFS pointer' }
+    Write-Output ("chi_sim.traineddata: {0:N0} KB" -f ((Get-Item $chi).Length / 1KB))
+    $eng = Join-Path $tessdataDir 'eng.traineddata'
+    if (!(Test-Path $eng) -or (Get-Item $eng).Length -lt 100000) {
+        try {
+            Write-Output "Downloading eng.traineddata (best effort)..."
+            Invoke-WebRequest -Uri 'https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/main/eng.traineddata' -OutFile $eng -UseBasicParsing -TimeoutSec 90
+        } catch { Write-Output "Warning: eng.traineddata download failed; chi_sim alone is sufficient." }
+    }
 
     # --- Poppler (pdftoppm for PDF first-page rasterization) ---
     $popZip = 'C:\quiet-poppler.zip'
