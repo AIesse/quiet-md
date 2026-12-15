@@ -53,7 +53,12 @@ try {
     New-Item -ItemType Directory -Force $stage | Out-Null
     Copy-Item target/dist/quiet_md.exe $stage -Force
     Copy-Item target/dist/quiet_shim.exe (Join-Path $stage 'quiet.exe') -Force
-    # Offline OCR/PDF helpers (Tesseract + Poppler), when bundled by scripts/bundle-ocr-tools.ps1.
+    # Offline OCR/PDF helpers (Tesseract + Poppler). In CI, bundle them first
+    # so a stock workflow run also produces a fully offline package.
+    if (!(Test-Path target/dist/tools) -and (Test-Path scripts/bundle-ocr-tools.ps1)) {
+        & ./scripts/bundle-ocr-tools.ps1 -OutDir target/dist
+        if ($LASTEXITCODE -ne 0) { throw 'Bundling offline OCR tools failed' }
+    }
     if (Test-Path target/dist/tools) { Copy-Item target/dist/tools (Join-Path $stage 'tools') -Recurse -Force }
     if (!$env:VCToolsRedistDir) { throw 'Run from a Visual Studio developer shell to locate the C++ runtime' }
     $runtime = Get-ChildItem (Join-Path $env:VCToolsRedistDir 'x64/Microsoft.VC*.CRT/vcruntime140.dll') | Select-Object -First 1
