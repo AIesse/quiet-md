@@ -53,6 +53,7 @@ mod docinfo;
 mod copy_path;
 mod docmenu;
 mod editor;
+mod ocr_engine;
 mod emoji_style;
 mod highlight;
 mod history;
@@ -255,6 +256,11 @@ fn start(existed: bool, scripted: bool, background: bool, opening: impl FnOnce()
     for r in moved { changelog::migrated(&r); }
     // The top-level folder in front brings its own look (W21).
     settings::top_switched(cx);
+    // OCR originals from older builds used flat YYYY-MM folders; fold them into
+    // YYYY/MM once and repoint the database rows before the sidebar is shown.
+    if let Err(e) = crate::ocr_engine::migrate_legacy_archives() {
+        logging::write(&format!("OCR 归档迁移失败：{e}"));
+    }
     // The web build has no global shortcut to register; a scripted run takes ⌘⇧N but registers none.
     if !cfg!(target_family = "wasm") { quick_note::install(cx, !scripted); }
     app::set_menus(cx);

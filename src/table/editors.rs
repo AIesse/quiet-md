@@ -251,19 +251,72 @@ pub(crate) fn links_popup(v: &TableView, base: &Base, t: &Table, rec: RecId, fid
 
 /// Attachment `rel` as a file in library `dir`, if it is one there: a relative path
 /// with no `..`, not leading out through a link either.
-fn attachment_in(dir: &std::path::Path, rel: &str) -> Option<std::path::PathBuf> {
+pub(crate) fn attachment_in(dir: &std::path::Path, rel: &str) -> Option<std::path::PathBuf> {
     use fdl_core::vfs::PathExt as _;
-    if rel.is_empty() || !std::path::Path::new(rel).components().all(|c| matches!(c, std::path::Component::Normal(_))) { return None; }
+    if rel.is_empty() { return None; }
+    // OCR originals are archived in a separately registered top-level folder
+    // outside the note library, so their attachment path is absolute. Accept
+    // an absolute path only when it points at an existing file.
+    let p = std::path::Path::new(rel);
+    if p.is_absolute() {
+        return p.fs_canonicalize().ok().filter(|c| c.is_file()).map(|_| p.to_path_buf());
+    }
+    if !p.components().all(|c| matches!(c, std::path::Component::Normal(_))) { return None; }
     let abs = dir.join(rel).fs_canonicalize().ok()?;
     // The path as written, with this system's separators, not the canonical one: on Windows that
     // is `\\?\C:\…`, which the shell can't open (#596: Explorer showed 此电脑 instead).
     abs.starts_with(dir.fs_canonicalize().ok()?).then(|| dir.join(rel.replace('/', std::path::MAIN_SEPARATOR_STR)))
 }
 
+/// The OCR archive's 单位名称 cell opens that row's original file directly —
+/// no popup, no editor. Other tables are untouched: this only fires when the
+/// table has an 原件 attachment field with a file in this row.
+pub(crate) fn open_original(v: &TableView, rec: RecId, cx: &mut Context<TableView>) -> bool {
+    let path = {
+        let Some(t) = v.state.read(cx).doc.base.table(v.table) else { return false };
+        let Some(f) = t.field_named("原件") else { return false };
+        let Some(r) = t.record(rec) else { return false };
+        let Value::Files(files) = r.get(f.id) else { return false };
+        let Some(a) = files.first() else { return false };
+        let Some(abs) = attachment_in(&crate::store::Store::active_dir(), &a.path) else { return false };
+        abs
+    };
+    if crate::local_files::runs_program(&path) { cx.reveal_path(&path); } else { cx.open_with_system(&path); }
+    true
+}
+
 /// 附件's list: each file (click opens it), remove, and 添加附件.
 pub(crate) fn files_popup(_v: &TableView, t: &Table, rec: RecId, fid: FieldId, cx: &Context<TableView>) -> AnyElement {
     let Some(r) = t.record(rec) else { return div().into_any_element() };
     let files: Vec<Attachment> = match r.get(fid) { Value::Files(f) => f.clone(), _ => vec![] };
+
+    // 登记表数据表的「原件」列：点开后只给两个选项 —— 在访达中显示（选中文件）、
+    // 定位到所在文件夹（打开它所在的年/月目录）。其它表的附件仍是原来的文件列表。
+    let is_original = t.field(fid).is_some_and(|f| f.name == "原件");
+    if is_original {
+        let mut menu = close_on_out(crate::design::Popover::new("tb-original").w(px(crate::design::menu_w::SM)).py(px(6.)), cx);
+        let mut any = false;
+        for a in &files {
+            let Some(abs) = attachment_in(&crate::store::Store::active_dir(), &a.path) else { continue };
+            any = true;
+            let reveal_file = abs.clone();
+            let locate_file = abs.clone();
+            menu = menu
+                .child(menu_item("tb-original-reveal", "finder", crate::local_folders::show_in_files(), false)
+                    .on_click(cx.listener(move |v, _, window, cx| { v.close_popup(window, cx); cx.reveal_path(&reveal_file); })))
+                .child(menu_item("tb-original-folder", "folder", crate::settings::tr("定位到所在文件夹", "Open Containing Folder"), false)
+                    .on_click(cx.listener(move |v, _, window, cx| {
+                        v.close_popup(window, cx);
+                        // 在软件内打开该 PDF 所在的归档文件夹并高亮这个文件，而不是交给 Finder。
+                        cx.emit(super::TableEvent::LocateOriginal(locate_file.clone()));
+                    })));
+        }
+        if !any {
+            menu = menu.child(div().px(px(12.)).py(px(8.)).text_color(Theme::text_placeholder()).child(crate::settings::label("还没有附件")));
+        }
+        return menu.into_any_element();
+    }
+
     let mut list = div().flex().flex_col();
     for (i, a) in files.iter().enumerate() {
         let path = a.path.clone();

@@ -28,7 +28,7 @@ pub(crate) enum ImportKind { Markdown, Folder, SiYuan, DocxXml, Csv }
 
 /// What a 导入 row does: a kind of file to pick, or the 从其他应用导入… panel.
 #[derive(Clone, Copy)]
-pub(crate) enum ImportPick { Kind(ImportKind), Apps }
+pub(crate) enum ImportPick { Kind(ImportKind), Apps, Ocr }
 
 /// The 导入 rows, in order: id, glyph, label, a second line, what it does.
 pub(crate) fn import_list() -> Vec<(&'static str, &'static str, &'static str, Option<&'static str>, ImportPick)> {
@@ -36,6 +36,7 @@ pub(crate) fn import_list() -> Vec<(&'static str, &'static str, &'static str, Op
     vec![
         // Everything here copies in; only the header's 添加文件夹 uses a folder where it is.
         ("import-md", "doc-md", tr("导入 Markdown 文件…", "Import Markdown Files…"), None, ImportPick::Kind(ImportKind::Markdown)),
+        ("import-ocr", "scan", tr("OCR 识别归档 (PDF/图片)…", "OCR Archive (PDF/Image)…"), Some(tr("识别公章登记表并自动填充 42 字段", "Recognize a seal form and fill 42 fields")), ImportPick::Ocr),
         // 导入 and 添加文件夹 are easily taken for each other: this one says it copies
         ("import-folder", "folder", tr("导入文件夹…", "Import Folder…"), Some(tr("复制一份进来，原文件夹保持原样", "Copies it in; the original stays put")), ImportPick::Kind(ImportKind::Folder)),
         ("import-apps", "import", tr("从其他应用导入…", "Import from Another App…"), None, ImportPick::Apps),
@@ -576,6 +577,81 @@ impl Workspace {
         .detach();
     }
 
+    /// OCR 识别归档: pick a PDF or picture, recognize it with Vision (Chinese,
+    /// no model download), then keep only the original (filed under <年>/<月>)
+    /// and one row in the 公章印模登记 数据表 — no Markdown note is created.
+    /// Handwritten / unread fields stay blank.
+    pub fn open_ocr_archive(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_menus();
+        if self.still_loading(cx) { return }
+        cx.notify();
+        let picked = crate::devtools::take_pick();
+        let options = PathPromptOptions {
+            files: true, directories: false, multiple: false,
+            prompt: Some(crate::settings::tr("OCR 识别归档", "OCR Archive").into()),
+            extensions: Some(["pdf", "png", "jpg", "jpeg", "tiff", "webp", "bmp"].iter().map(|e| SharedString::from(*e)).collect()),
+        };
+        let prompt = picked.is_none().then(|| cx.prompt_for_paths(options));
+        cx.spawn_in(window, async move |this, cx| {
+            let paths = match prompt {
+                Some(p) => p.await.ok().and_then(Result::ok).flatten(),
+                None => picked,
+            };
+            let Some(path) = paths.and_then(|v| v.into_iter().next()) else { return };
+            // Let the person know the (blocking) recognition is under way. `lasting` so it stays
+            // while Vision reads a long PDF; the result below closes it via `dismiss_progress`.
+            let progress = crate::settings::tr("正在识别归档…", "Recognizing and archiving…");
+            let file_name = path.file_name().and_then(|s| s.to_str()).unwrap_or("").to_string();
+            let _ = this.update(cx, |w, cx| {
+                w.show_toast_with(
+                    crate::design::Toast::new(ToastKind::Info, progress)
+                        .description(file_name)
+                        .lasting(),
+                    cx);
+            });
+            // Recognition and PDF rasterization are CPU/blocking: run off the UI thread.
+            let result = cx.background_executor().spawn(async move {
+                let (image, temp) = crate::ocr_engine::as_image(&path)?;
+                let boxes = crate::ocr_engine::recognize(&image)?;
+                let filled = fdl_core::ocr::map_fields(&boxes);
+                let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("OCR").to_string();
+                let title = format!("公章印模登记 {stem}");
+                let count = filled.values().filter(|v| !v.is_empty()).count();
+                // One row in the database, with the original filed by year/month.
+                // No Markdown note: the record itself is the archive.
+                let db = crate::ocr_engine::archive_to_database(&filled, &path)
+                    .map(|(name, rows, fresh)| format!("{} · {} 行{}", name, rows, if fresh { " · 新建" } else { "" }))
+                    .unwrap_or_else(|e| format!("数据库写入失败：{e}"));
+                Ok::<_, anyhow::Error>((temp, title, count, db))
+            }).await;
+            match result {
+                Ok((temp, title, count, db)) => {
+                    let _ = this.update(cx, |w, cx| {
+                        w.dismiss_progress(&crate::settings::tr("正在识别归档…", "Recognizing and archiving…"), cx);
+                        w.show_toast_with(
+                            crate::design::Toast::new(ToastKind::Success, title)
+                                .description(crate::localized_format!(
+                                    "OCR 归档完成 · {} / 42 字段（{}） · {}",
+                                    "OCR archive done · {} / 42 fields ({}) · {}",
+                                    count, crate::ocr_engine::backend_name(), db)),
+                            cx);
+                    });
+                    // A PDF's rasterized first page is only needed for recognition.
+                    if let Some(t) = temp {
+                        std::thread::spawn(move || { let _ = std::fs::remove_file(t); });
+                    }
+                }
+                Err(e) => {
+                    let msg = e.to_string();
+                    let _ = this.update(cx, |w, cx| {
+                        w.dismiss_progress(&crate::settings::tr("正在识别归档…", "Recognizing and archiving…"), cx);
+                        w.show_toast_kind(ToastKind::Error, &msg, cx);
+                    });
+                }
+            }
+        }).detach();
+    }
+
     /// Import files into `parent` (a folder; None: the top of 我的文档); with
     /// `open`, the last one opens (a drop on a list stays on the list).
     pub(crate) fn import_paths(&mut self, paths: &[PathBuf], parent: Option<String>, open: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -827,7 +903,7 @@ impl Workspace {
     /// What a 导入 row does, into `parent` (from a click or the keyboard).
     pub(crate) fn run_import(&mut self, pick: ImportPick, parent: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
         self.create_menu = None;
-        match pick { ImportPick::Kind(kind) => self.open_import_kind(kind, parent, window, cx), ImportPick::Apps => self.open_import_apps(parent, window, cx) }
+        match pick { ImportPick::Kind(kind) => self.open_import_kind(kind, parent, window, cx), ImportPick::Apps => self.open_import_apps(parent, window, cx), ImportPick::Ocr => self.open_ocr_archive(window, cx) }
     }
 
     /// 导入文件夹: pick a folder; it lands at the top of 我的文档 as a folder,

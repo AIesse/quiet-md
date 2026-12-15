@@ -831,9 +831,6 @@ pub fn crumb_page() -> Hsla { crate::design::color::foreground() }
 pub fn header_icon(id: &'static str, name: &'static str) -> crate::design::Button {
     crate::design::Button::ghost(id).icon(name).h(px(crate::app::HEADER_ACTIONS_H)).min_w(px(crate::app::HEADER_ACTIONS_H)).no_drag()
 }
-/// `header_icon`'s side room around a label: the glyph's own inset in the square.
-pub fn header_label_px() -> Pixels { px((crate::app::HEADER_ACTIONS_H - 16.) / 2.) }
-
 /// 展开侧栏 in a page's header, with the sidebar hidden. Without traffic lights it takes the place
 /// of the sidebar's 收起侧栏 (`sidebar_header`) at its size, so the icon stays put as the sidebar opens
 /// and closes; by the traffic lights, the plain button.

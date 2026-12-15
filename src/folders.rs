@@ -1,6 +1,8 @@
 use crate::app::{View, Workspace};
 use crate::design::Pointer;
+use crate::editor::image::picture;
 use crate::settings::{display_title, tr};
+use crate::theme::Theme;
 use crate::ui::{TipExt, TitleBarExt, icon, ui_text};
 use gpui::{prelude::FluentBuilder, *};
 
@@ -366,6 +368,35 @@ impl Workspace {
         let title = self.entries.iter().find(|e| e.id == id).map(|e| display_title(&e.title)).unwrap_or_else(|| tr("文件夹", "Folder").to_string());
         // 我的文档 › … › parent › this folder; a long path folds its middle into "…".
         let sep = || div().mx(px(3.)).flex_none().child(icon("chevron-right", 12., crate::ui::crumb_ink()));
+        // 归档专用：年/月是各自注册的顶层文件夹，树里没有父子关系。按物理目录算出
+        // 相对归档根的年/月，显示「登记表 › 年 › 月 › 当前」的真实路径。
+        let root_dir = crate::ocr_engine::archive_root();
+        let dir = crate::shared_store::top_of_row(&id)
+            .and_then(|k| self.store.top_path(k))
+            .or_else(|| self.store.folder_dir(Some(&id)));
+        let archive_parts: Option<Vec<String>> = dir.as_ref()
+            .and_then(|d| d.strip_prefix(&root_dir).ok())
+            .map(|r| r.components().filter_map(|c| c.as_os_str().to_str().map(str::to_string)).collect());
+        if let Some(parts) = archive_parts.filter(|p| !p.is_empty() && p.len() <= 2) {
+            let crumb = |key: String, label: String, target: Option<String>| {
+                crate::design::focus::focusable(div().id(SharedString::from(format!("folder-crumb-{key}"))).no_drag().flex_none().max_w(px(220.)).px(px(4.)).rounded(px(6.))
+                    .cursor_control().text_color(crate::ui::crumb_ink()).hover(|s| s.text_color(crate::ui::crumb_page()))
+                    .child(div().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().child(ui_text(label).optical())), 6.)
+                    .on_click(cx.listener(move |w, _, window, cx| { match &target { Some(t) => { w.try_open(t, window, cx); }, None => w.show_view(View::Default, cx) } }))
+            };
+            let mut crumbs = div().min_w_0().overflow_hidden().flex().items_center().text_size(px(crate::ui::CRUMB_SIZE)).line_height(px(20.))
+                .child(crumb("archive-root".into(), crate::settings::text("登记表").to_string(), None));
+            // 年（若当前是月文件夹）：从顶层文件夹里找对应物理目录的 row，作为可点的 crumb。
+            if parts.len() == 2 {
+                let y = &parts[0];
+                let y_target = self.store.top_folders().into_iter().find(|(_, _, p, _)| p == &root_dir.join(y)).map(|(k, _, _, _)| crate::shared_store::top_row(&k));
+                crumbs = crumbs.child(sep()).child(crumb("archive-year".into(), format!("{} 年", y), y_target));
+            }
+            // 当前层：年文件夹显示「YYYY 年」，月文件夹显示「MM 月」，不再重复其名。
+            let leaf = if parts.len() == 1 { format!("{} 年", parts[0]) } else { format!("{} 月", parts[1]) };
+            return crumbs.child(sep()).child(div().min_w_0().px(px(4.)).overflow_hidden().whitespace_nowrap().text_ellipsis()
+                .text_color(crate::ui::crumb_page()).child(ui_text(leaf).optical()));
+        }
         // A top-level folder's own row (two or more top-level folders) is the first crumb, by name.
         let path: Vec<_> = self.ancestors(&id).into_iter().filter(|e| crate::shared_store::top_of_row(&e.id).is_none()).collect();
         // a long path folds its middle into a "…" that opens the folded crumbs
@@ -418,6 +449,108 @@ impl Workspace {
         tops.iter().find(|r| r.2 == docs).or(tops.first()).map(|r| crate::shared_store::top_row(&r.0))
     }
 
+    /// PDF originals sitting in this folder on disk, if it is an OCR archive
+    /// folder under ~/Documents/公章原件. Quiet's library indexes only
+    /// documents (.md/.sqlite), so plain PDFs never become entries; we read the
+    /// directory directly and show them as clickable rows instead.
+    fn archive_pdfs_in(&self, id: &str) -> Vec<std::path::PathBuf> {
+        let root = crate::ocr_engine::archive_root();
+        let dir = crate::shared_store::top_of_row(id)
+            .and_then(|k| self.store.top_path(k))
+            .or_else(|| self.store.folder_dir(Some(id)));
+        let Some(dir) = dir else { return vec![] };
+        if !dir.starts_with(&root) { return vec![] }
+        let mut pdfs: Vec<std::path::PathBuf> = std::fs::read_dir(&dir).into_iter().flatten().flatten()
+            .map(|e| e.path())
+            .filter(|p| p.is_file() && p.extension().and_then(|s| s.to_str()).is_some_and(|s| s.eq_ignore_ascii_case("pdf")))
+            .collect();
+        pdfs.sort();
+        pdfs
+    }
+
+    /// A cached first-page thumbnail for `path`, if one has been generated yet.
+    fn pdf_thumb(&self, path: &std::path::Path) -> Option<std::path::PathBuf> {
+        let t = crate::ocr_engine::thumbnail_path(path);
+        t.is_file().then_some(t)
+    }
+
+    /// Height / width of the cached thumbnail, so a card's cover can match the
+    /// PDF page's own aspect ratio instead of a fixed 5:6 (which left letterbox
+    /// bars and made the rounded corners cut the container, not the picture).
+    fn pdf_thumb_ratio(&self, path: &std::path::Path) -> Option<f32> {
+        let t = crate::ocr_engine::thumbnail_path(path);
+        let reader = image::ImageReader::open(&t).ok()?.with_guessed_format().ok()?;
+        let (w, h) = reader.into_dimensions().ok()?;
+        if w == 0 || h == 0 { None } else { Some(h as f32 / w as f32) }
+    }
+
+    /// A "归档原件" block listing the folder's PDFs with a first-page thumbnail,
+    /// the way 宫格/瀑布流 shows a document's cover and 列表 shows its icon. One
+    /// click opens the PDF in Quiet's own picture viewer — zoom, pan, ← → and Esc.
+    fn render_archive_pdfs(&self, pdfs: &[std::path::PathBuf], grid: bool, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let heading = div().px(px(24.)).pt(px(4.)).pb(px(8.))
+            .text_size(px(12.)).text_color(Theme::text_caption())
+            .child(ui_text(crate::settings::text("归档原件 · 点击在软件内预览")));
+        let all = std::rc::Rc::new(pdfs.to_vec());
+        if grid {
+            // 宫格 / 瀑布流: a sheet card with the PDF's first page as its cover.
+            let avail = (self.pane_w(window) - 48.).max(1.);
+            let cols = (((avail + 16.) / (200. + 16.)).floor() as usize).clamp(1, 6);
+            let card_w = ((avail - 16. * (cols - 1) as f32) / cols as f32).min(240.);
+            let mut cards = div().px(px(24.)).pb(px(16.)).flex().flex_wrap().gap(px(16.));
+            for (i, path) in pdfs.iter().enumerate() {
+                let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.to_string_lossy().into_owned());
+                // Size the cover to the PDF page's own aspect ratio: the whole page
+                // shows with no letterbox bars, and every card's corners match.
+                let cover_h = card_w * self.pdf_thumb_ratio(path).unwrap_or(6. / 5.);
+                let cover = match self.pdf_thumb(path) {
+                    Some(t) => picture(&t, cover_h + 32.).size_full().object_fit(ObjectFit::Fill).into_any_element(),
+                    None => div().size_full().bg(Theme::fill_hover())
+                        .flex().items_center().justify_center().child(icon("file-text", 40., Theme::icon())).into_any_element(),
+                };
+                // 「定位到所在文件夹」选中态：高亮这一张，像列表里被选中的文件。
+                let located = self.archive_locate.as_deref() == Some(path.as_path());
+                let card = div().w(px(card_w)).flex_none().cursor_pointer().group("archive-card")
+                    .on_mouse_up(MouseButton::Left, cx.listener({ let all = all.clone(); move |w, _, window, cx| { w.archive_locate = None; w.open_archive_pdfs(&all, i, window, cx); } }))
+                    .child(div().w_full().h(px(cover_h)).relative().rounded(px(7.)).overflow_hidden()
+                        .bg(Theme::bg_body()).shadow(crate::design::shadow::sheet()).child(cover)
+                        .when(located, |d| d.child(div().absolute().inset_0().rounded(px(7.)).bg(crate::design::color::accent().opacity(0.12))))
+                        // HIG Accessibility › Mobility: an interactive card needs a hover
+                        // state, the same hairline ring Quiet's own document cards use.
+                        .child(div().absolute().inset_0().rounded(px(7.)).border_1()
+                            .border_color(if located { crate::design::color::accent() } else { Theme::ring_sheet() })
+                            .when(!located, |d| d.opacity(0.).group_hover("archive-card", |s| s.opacity(1.)))))
+                    .child(div().id(SharedString::from(format!("archive-name-grid-{i}"))).mt(px(8.)).px(px(2.)).text_size(px(13.)).line_height(px(18.))
+                        .text_color(Theme::text()).overflow_hidden().whitespace_nowrap().text_ellipsis()
+                        // HIG Typography: keep truncation to a minimum — reveal the full
+                        // name on hover when a long registration title is clipped.
+                        .tip_above(&name, None).child(ui_text(name)));
+                cards = cards.child(card);
+            }
+            return div().flex_none().child(heading).child(cards).into_any_element();
+        }
+        // 列表: a compact thumbnail on the left of each row, like md pages' icon.
+        let mut rows = div().px(px(16.)).flex().flex_col();
+        for (i, path) in pdfs.iter().enumerate() {
+            let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.to_string_lossy().into_owned());
+            let face = match self.pdf_thumb(path) {
+                Some(t) => picture(&t, 64.).size(px(40.)).rounded(px(4.)).object_fit(ObjectFit::Cover).into_any_element(),
+                None => div().size(px(40.)).rounded(px(4.)).bg(Theme::fill_hover())
+                    .flex().items_center().justify_center().child(icon("file-text", 18., Theme::icon())).into_any_element(),
+            };
+            let located = self.archive_locate.as_deref() == Some(path.as_path());
+            let row = div().h(px(56.)).px(px(8.)).flex().items_center().gap(px(12.))
+                .rounded(px(8.)).cursor_pointer()
+                .bg(if located { crate::design::color::accent().opacity(0.12) } else { gpui::transparent_black() })
+                .hover(|s| s.bg(Theme::fill_hover()))
+                .child(face)
+                .child(div().id(SharedString::from(format!("archive-name-list-{i}"))).min_w_0().text_size(px(14.)).overflow_hidden().whitespace_nowrap().text_ellipsis().tip_above(&name, None).child(ui_text(name)))
+                .on_mouse_up(MouseButton::Left, cx.listener({ let all = all.clone(); move |w, _, window, cx| { w.archive_locate = None; w.open_archive_pdfs(&all, i, window, cx); } }));
+            rows = rows.child(row);
+        }
+        div().flex_none().child(heading).child(rows).into_any_element()
+    }
+
     /// A folder's page: one header row (the path on the left, the actions on
     /// the right), then its contents in the view picked.
     pub(crate) fn render_folder(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
@@ -428,15 +561,18 @@ impl Workspace {
         let children = self.level_entries(Some(&id));
         // 瀑布流 lists the pictures too; until they are read it shows nothing rather than the wrong view
         let view = self.page_view(&id, &children, cx);
-        // a phone's page (in 批量管理 here) has no 瀑布流
-        if !self.phone(window) && view.is_none_or(|v| v == crate::masonry::PageView::Masonry) {
-            let body = self.render_masonry(&id, &children, window, cx).unwrap_or_else(|| div().flex_1().into_any_element());
-            return div().size_full().flex().flex_col().child(header).children(banner).child(body).into_any_element();
-        }
+        // OCR archive folders hold plain PDFs, which the library never indexes as
+        // entries. Show them as covers (宫格/瀑布流) or thumbnail rows (列表) above
+        // the (usually empty) body, matching how the folder's pages are shown.
+        let archive_pdfs = self.archive_pdfs_in(&id);
+        let archive_grid = view.is_none_or(|v| matches!(v, crate::masonry::PageView::Masonry | crate::masonry::PageView::Grid));
+        let archive_block = if archive_pdfs.is_empty() { None } else { Some(self.render_archive_pdfs(&archive_pdfs, archive_grid, window, cx)) };
+        // 瀑布流暂去掉：即使目录仍在读图（view 为 None）也不再回退到瀑布流，统一走宫格/列表。
         // 表格: the folder's pages as a 数据表, a column per property (`folder_table.rs`)
         if !self.phone(window) && view == Some(crate::masonry::PageView::Table) {
             let body = self.render_folder_table(&id, window, cx);
-            return div().size_full().flex().flex_col().child(header).children(banner).child(body).into_any_element();
+            return div().size_full().flex().flex_col().child(header).children(banner).children(archive_block).child(body)
+                .children(self.render_archive_viewer(window, cx)).into_any_element();
         }
         // the grid scrolls right up to the header: its 8 above the cards is inside the list (`render_page_grid`),
         // not a band between, where a scrolling row was cut off 8 under the header
@@ -448,13 +584,17 @@ impl Workspace {
             let n = (((avail + 16.) / (200. + 16.)).floor() as usize).clamp(1, 6);
             let col_w = (avail - 16. * (n - 1) as f32) / n as f32;
             div().pt(px(8.)).px(px(24.)).child(self.skeleton_cards(n * 2, 0, n, col_w, col_w * 6. / 5., 16., window)).into_any_element()
-        } else if children.is_empty() {
+        } else if children.is_empty() && archive_pdfs.is_empty() {
             crate::trash::empty_state("illus/empty-list.svg", tr("这个文件夹还是空的", "This folder is empty")).into_any_element()
+        } else if children.is_empty() {
+            // The archive block above already shows what is in here.
+            div().flex_1().into_any_element()
         } else {
             let items = if grid { self.render_page_grid(&children, window, cx) } else { self.render_page_list(&children, cx) };
             self.page_keys(items, children.iter().map(|e| e.id.clone()).collect(), window, cx)
         };
-        div().size_full().flex().flex_col().child(header).children(banner).when(!grid, |d| d.child(div().h(px(8.)).flex_none())).child(body).into_any_element()
+        div().size_full().flex().flex_col().child(header).children(banner).children(archive_block).when(!grid, |d| d.child(div().h(px(8.)).flex_none())).child(body)
+            .children(self.render_archive_viewer(window, cx)).into_any_element()
     }
 
     pub(crate) fn folder_row_menu(&self, m: crate::app::RowMenu, cx: &mut Context<Self>) -> Vec<AnyElement> {

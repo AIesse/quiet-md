@@ -742,6 +742,18 @@ pub(crate) fn render(v: &TableView, base: &Base, t: &Table, view: &View, window:
                         .on_mouse_down(MouseButton::Left, cx.listener(move |v, ev: &MouseDownEvent, window, cx| {
                             if crate::shortcuts::secondary(&ev.modifiers) && let Some(url) = &link { if !crate::editor::follow_link(cx, url) { cx.emit(super::TableEvent::Toast(crate::editor::link_not_opened())); } return; }
                             if v.editing == Some(id) { return; }
+                            // 登记表数据表的「原件」列：单击就在访达选项菜单里打开，
+                            // 不必先选中再点第二下。
+                            let is_attachment_cell = v.state.read(cx).doc.base.table(v.table)
+                                .and_then(|t| t.field(id.1))
+                                .is_some_and(|f| f.name == "原件");
+                            if is_attachment_cell {
+                                v.sel = Some(Sel { anchor: id, head: id });
+                                v.begin_edit(id, None, window, cx);
+                                window.prevent_default();
+                                cx.notify();
+                                return;
+                            }
                             v.commit_edit(true, window, cx);
                             window.focus(&v.focus, cx);
                             let was = v.sel.is_some_and(|s| s.anchor == id && s.head == id);

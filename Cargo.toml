@@ -82,7 +82,7 @@ notify = { version = "=8.2.1", default-features = false, features = ["macos_fsev
 zxcvbn = { version = "3", default-features = false }
 
 [target.'cfg(not(any(target_family = "wasm", target_os = "android")))'.dependencies]
-gpui_platform = { path = "vendor/zed/crates/gpui_platform", features = ["font-kit", "wayland", "x11"] }
+gpui_platform = { path = "vendor/zed/crates/gpui_platform", features = ["font-kit", "wayland", "x11", "runtime_shaders"] }
 
 # Android: GPUI's backend there (vendor/gpui_android, docs/design/android.md); the app is a
 # shared library the Activity loads (packaging/android).

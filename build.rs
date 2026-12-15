@@ -32,6 +32,10 @@ mod tr;
 mod vi;
 
 fn main() {
+    // Vision OCR bridge for 导入并识别: compile the small Objective-C shim on
+    // macOS and link it statically. No model is bundled; only system frameworks.
+    build_vision_bridge();
+
     // `cfg(mobile)`: a phone or tablet build (iOS, Android), for what both have in common.
     println!("cargo::rustc-check-cfg=cfg(mobile)");
     if matches!(std::env::var("CARGO_CFG_TARGET_OS").as_deref(), Ok("ios" | "android")) { println!("cargo::rustc-cfg=mobile"); }
@@ -199,6 +203,27 @@ fn languages(tables: &[(&str, &[(&str, &str)])]) {
         for s in strings.iter().flat_map(|(k, v)| [k, v]) { b.extend((s.len() as u32).to_le_bytes()); b.extend(s.as_bytes()); }
         std::fs::write(dir.join(format!("l10n-{code}.bin")), b).unwrap();
     }
+}
+
+/// Compile the Vision bridge used by src/ocr_engine.rs (macOS only). Other
+/// platforms recognize through an installed tesseract and need no bridge.
+fn build_vision_bridge() {
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("macos") { return }
+    let src = Path::new("crates/cli/vendor/seal_vision.m");
+    println!("cargo:rerun-if-changed={}", src.display());
+    let out = std::env::var("OUT_DIR").expect("OUT_DIR");
+    let obj = format!("{out}/seal_vision.o");
+    let lib = format!("{out}/libsealvision.a");
+    let status = std::process::Command::new("clang")
+        .args(["-fobjc-arc", "-framework", "Foundation", "-framework", "Vision", "-framework", "AppKit", "-c"])
+        .arg(src).arg("-o").arg(&obj)
+        .status().expect("clang (Xcode Command Line Tools) is required to build 导入并识别 on macOS");
+    assert!(status.success(), "clang failed to compile the Vision bridge");
+    let status = std::process::Command::new("ar").args(["rcs", &lib, &obj]).status().expect("ar");
+    assert!(status.success(), "ar failed to create the Vision bridge library");
+    println!("cargo:rustc-link-search=native={out}");
+    println!("cargo:rustc-link-lib=static=sealvision");
+    for fw in ["Foundation", "Vision", "AppKit"] { println!("cargo:rustc-link-lib=framework={fw}"); }
 }
 
 fn collect(root: &Path, dir: &Path, out: &mut Vec<(String, String)>) {

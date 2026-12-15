@@ -15,6 +15,7 @@ mod history;
 mod js;
 mod library;
 mod mcp;
+mod ocr;
 mod output;
 mod panel;
 mod session;
@@ -143,7 +144,7 @@ fn cells(a: &Args) -> R<Option<Value>> {
     Ok(Some(Value::Object(o)))
 }
 
-const WRITES: &[&str] = &["insert", "replace", "remove", "move", "set", "create", "mkdir", "rename", "mv", "trash", "pin", "unpin", "duplicate", "template_new", "template_save", "restore", "untrash", "import", "table_add", "table_update", "table_delete",
+const WRITES: &[&str] = &["insert", "replace", "remove", "move", "set", "create", "mkdir", "rename", "mv", "trash", "pin", "unpin", "duplicate", "template_new", "template_save", "restore", "untrash", "import", "ocr", "table_add", "table_update", "table_delete",
     "table_field_add", "table_field_change", "table_field_delete", "table_view_add", "table_view_set", "table_view_rename", "table_view_delete", "table_new", "table_rename", "table_remove", "table_import", "board_add", "board_remove", "guide_import",
     "trash_purge", "settings", "props", "convert", "replace_text", "tidy_spacing", "table_duplicate", "table_move", "table_field_duplicate", "board_act", "board_set", "version_save", "version_label", "version_delete", "version_copy", "assets_clean",
     "comment_add", "comment_reply", "comment_edit", "comment_react", "comment_solve", "comment_reopen", "comment_delete"];
@@ -380,6 +381,14 @@ fn to_calls(cmd: &str, a: &mut Args, input: &mut Input) -> R<(Vec<(String, Value
             if a.pos.is_empty() { return Err(fail("usage", "import needs files")); }
             let calls = a.pos.iter().map(|p| { let mut v = json!({ "path": p }); put(&mut v, "folder", a.get("in")); ("import".to_string(), v) }).collect();
             return Ok((calls, true));
+        }
+        ("ocr", _) => {
+            if a.pos.is_empty() { return Err(fail("usage", "ocr needs an image or PDF file").hint("quiet ocr 登记表.png --template seal")); }
+            let mut v = json!({ "path": a.nth(0, "an image or PDF file")? });
+            put(&mut v, "folder", a.get("in"));
+            put(&mut v, "template", a.get("template"));
+            put(&mut v, "title", a.get("title"));
+            return Ok((vec![("ocr".to_string(), v)], true));
         }
         ("table", None) => {
             with_doc(&mut v, false)?; put(&mut v, "table", a.get("table")); put(&mut v, "limit", num("limit")); put(&mut v, "offset", num("offset"));

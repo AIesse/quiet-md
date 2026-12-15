@@ -297,6 +297,108 @@ impl Workspace {
                 .child(toggle))
     }
 
+    /// 归档专用导航：这个软件只做「上传登记表 → OCR → 归档」一件事，侧栏固定两个根 ——
+    /// 数据表（打开《公章印模登记》）和 登记表（根目录，下面按 年 / 月 展开）。
+    /// 年、月是已注册的顶层文件夹，按物理路径归到归档根下形成两级。
+    fn render_archive_nav(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let root = crate::ocr_engine::archive_root();
+        // 数据表：库里的《公章印模登记》sqlite 条目。
+        let table = self.entries.iter()
+            .find(|e| self.store.kind(&e.id) == crate::store::DocKind::Table && e.title.contains("公章印模登记"))
+            .map(|e| (e.id.clone(), e.title.clone()));
+
+        // 归档根下的顶层文件夹，按 年 → 月 组织。shown_tops 给 (key, name, path, error)。
+        #[derive(Clone)] struct ArchMonth { name: String, key: String }
+        #[derive(Clone)] struct ArchYear { name: String, key: Option<String>, months: Vec<ArchMonth> }
+        let mut years: Vec<ArchYear> = vec![];
+        for (key, name, path, err) in self.store.top_folders() {
+            if err.is_some() { continue; }
+            let Ok(rel) = path.strip_prefix(&root) else { continue; };
+            let parts: Vec<String> = rel.components()
+                .filter_map(|c| c.as_os_str().to_str().map(str::to_string)).collect();
+            if parts.is_empty() || parts.len() > 2 { continue; }
+            let year = &parts[0];
+            if year.len() != 4 || !year.bytes().all(|b| b.is_ascii_digit()) { continue; }
+            let yi = if let Some(i) = years.iter().position(|y| y.name == *year) { i } else {
+                years.push(ArchYear { name: year.clone(), key: None, months: vec![] });
+                years.len() - 1
+            };
+            if parts.len() == 1 { years[yi].key = Some(key); }
+            else { years[yi].months.push(ArchMonth { name: parts[1].clone(), key }); }
+        }
+        years.sort_by(|a, b| b.name.cmp(&a.name));
+        for y in &mut years { y.months.sort_by(|a, b| b.name.cmp(&a.name)); }
+
+        let nav_row = |id: SharedString, glyph: &'static str, label: String, depth: usize,
+                       active: bool, chevron: Option<bool>, cx: &mut Context<Self>| {
+            let indent = SB_X + depth as f32 * INDENT;
+            let mut row = div().id(id.clone()).h(px(ROW_H)).ml(px(6.)).mr(px(6.)).mb(px(ROW_GAP))
+                .px(px(8.)).flex().items_center().gap(px(8.)).rounded(px(ROW_R)).cursor_control()
+                .hover(|s| s.bg(Theme::sidebar_hover()))
+                .when(active, |d| d.bg(Theme::sidebar_hover()));
+            if let Some(open) = chevron {
+                row = row.child(icon(if open { "chevron-down" } else { "chevron-right" }, 12., Theme::sidebar_chevron()));
+            } else {
+                row = row.child(div().w(px(12.)));
+            }
+            row.child(icon(glyph, ROW_ICON, if active { Theme::sidebar_text_on() } else { Theme::icon() }))
+                .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis()
+                    .text_size(px(theme::ui_font())).line_height(px(ROW_H))
+                    .text_color(if active { Theme::sidebar_text_on() } else { Theme::sidebar_text() })
+                    .child(ui_text(label)))
+                .pl(px(indent - 6.))
+        };
+
+        let mut list = div().flex().flex_col().pt(px(6.)).pb(px(8.));
+        // 根 1：数据表
+        if let Some((id, title)) = &table {
+            let tid = id.clone();
+            list = list.child(nav_row(SharedString::from("arch-table"), "doc-table",
+                crate::settings::text("数据表").to_string(), 0,
+                self.current.as_deref() == Some(tid.as_str()), None, cx)
+                .on_click(cx.listener(move |w, _, window, cx| { w.try_open(&tid, window, cx); cx.notify(); })));
+            let _ = title;
+        }
+        // 根 2：登记表（虚拟展开开关）
+        let root_open = !self.expanded.contains("arch:root");
+        list = list.child(nav_row(SharedString::from("arch-root"), "folder",
+            crate::settings::text("登记表").to_string(), 0, false, Some(root_open), cx)
+            .on_click(cx.listener(|w, _, _, cx| {
+                if !w.expanded.remove("arch:root") { w.expanded.insert("arch:root".to_string()); }
+                cx.notify();
+            })));
+        if root_open {
+            for year in &years {
+                let yid = format!("arch:year:{}", year.name);
+                let yopen = !self.expanded.contains(&yid);
+                let ylabel = format!("{} 年", year.name);
+                // 年份目录本身也是一个已注册的顶层文件夹：点击时打开它，
+                // 主区域显示它下面的月份文件夹卡片缩略图（和点月份显示 PDF 一致）。
+                let yrow = year.key.as_ref().map(|k| crate::shared_store::top_row(k));
+                let yactive = yrow.as_deref().is_some_and(|r| self.view == View::Folder && self.folder_current.as_deref() == Some(r));
+                list = list.child(nav_row(SharedString::from(yid.clone()), "folder", ylabel, 1, yactive, Some(yopen), cx)
+                    .on_click(cx.listener(move |w, _, window, cx| {
+                        if !w.expanded.remove(&yid) { w.expanded.insert(yid.clone()); }
+                        if let Some(r) = &yrow { w.try_open(r, window, cx); }
+                        cx.notify();
+                    })));
+                if yopen {
+                    for m in &year.months {
+                        let mid = crate::shared_store::top_row(&m.key);
+                        let label = format!("{} 月", m.name);
+                        list = list.child(nav_row(SharedString::from(mid.clone()), "folder", label, 2,
+                            self.view == View::Folder && self.folder_current.as_deref() == Some(mid.as_str()), None, cx)
+                            .on_click(cx.listener(move |w, _, window, cx| {
+                                w.try_open(&mid, window, cx);
+                                cx.notify();
+                            })));
+                    }
+                }
+            }
+        }
+        list.into_any_element()
+    }
+
     pub(crate) fn render_sidebar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         self.tree_lit = self.tree_ring(window);
         self.more_bounds.borrow_mut().clear();
@@ -342,19 +444,10 @@ impl Workspace {
             }
             fixed = fixed.child(div().h(px(GROUP_GAP - SECTION_TOP)));
         }
-        // Every top-level folder a group heading under 我的文档; none: a way to open one.
-        // of the tree there; none, a way to open one.
-        let tops = self.store.shown_tops();
-        if tops.is_empty() {
-            list = list.child(self.empty_sidebar(cx));
-        } else {
-            // No 我的文档 heading: the first folder's heading is the sidebar's first row, right under
-            // the window's header where 我的文档's was. 批量操作's 已选 N 项 takes the top.
-            let first = pinned.is_empty();
-            let in_batch = self.batch.is_some();
-            if in_batch { fixed = fixed.child(div().when(first, |d| d.mt(px(-SECTION_TOP))).child(self.section(1, crate::settings::text("我的文档"), cx))); }
-            list = list.child(self.render_folder_rows(window, cx));
-        }
+        // 归档专用导航：这个软件只做「上传登记表 → OCR 识别 → 归档」一件事，
+        // 侧栏固定成两个根：数据表、登记表（下面按 年 / 月 排）。通用的文档树仍保留在代码里，
+        // 只是这里不再渲染它。
+        list = list.child(self.render_archive_nav(window, cx));
         // The first listing still running: grey rows in place of the tree, fading out over it once it is here.
         let load = if crate::loading::adding(cx) { crate::loading::Phase::Gone } else { crate::loading::phase(cx) };
         if load.loading() { list = div().flex().flex_col().px(px(SB_X)).pb(px(8.)).child(crate::loading::sidebar_rows(load, crate::loading::t(cx))); }

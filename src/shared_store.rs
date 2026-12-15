@@ -417,18 +417,39 @@ impl SharedStore {
             e.meta.order = e.meta.top_order.unwrap_or(0);
         }
         // a top-level folder gone from the disk has no row (`check_presence`)
-        for (i, (key, name, _, _)) in self.shown_tops().into_iter().enumerate() {
+        let tops = self.shown_tops();
+        let canon = |p: &Path| fdl_core::top_folders::plain(p.canonicalize().unwrap_or_else(|_| p.to_path_buf()));
+        // OCR 归档把月份目录注册为顶层文件夹；它同时被父库索引成普通子文件夹条目。
+        // 同一个物理目录只留顶层文件夹那一行（下面 push 的、可直接打开原件），
+        // 去掉普通的子文件夹条目，避免侧栏与内容区各出现两个「11」。
+        let top_dirs: Vec<PathBuf> = tops.iter().map(|(_, _, p, _)| canon(p)).collect();
+        entries.retain(|e| {
+            if e.meta.folder.is_none() { return true; }
+            match self.folder_dir(Some(&e.id)) {
+                Some(dir) => !top_dirs.iter().any(|t| *t == canon(&dir)),
+                None => true,
+            }
+        });
+        for (i, (key, name, path, _)) in tops.iter().enumerate() {
             // The row sorts by time like any other, so it carries the times of what is in it: the
             // newest for the two "最近" fields, and for 创建时间 the oldest — that is when the
             // folder came to hold anything, and it is what its 创建时间 cell shows
             // (`folder_page::Col::Created`), which a document made since must not move. An empty
             // folder has no time of its own and keeps 0.
-            let inside = entries.iter().filter(|e| e.top == key);
+            let inside = entries.iter().filter(|e| e.top == *key);
             let modified = inside.clone().map(|e| e.meta.modified).max().unwrap_or(0);
             let opened = inside.clone().map(|e| e.meta.opened).max().unwrap_or(0);
             let created = inside.map(|e| e.meta.created).filter(|c| *c > 0).min().unwrap_or(0);
-            let meta = Meta { folder: Some(name.clone()), top_order: Some(i as u64 + 1), modified, created, opened, ..Default::default() };
-            entries.push(Entry { id: top_row(&key), meta, title: name, icon: None, body: Default::default(), props: None, reminders: vec![], links: vec![], note: None, top: key, tags: vec![], aliases: vec![] });
+            // OCR 归档把月份也注册成独立顶层文件夹，这样才能在侧栏直接看到 11。
+            // 物理上嵌在另一个顶层文件夹里时，把这一行挂到父文件夹下面，避免
+            // 侧栏再出现一个平级的 11；文件夹本身仍是独立库，点击可直接打开。
+            let here = canon(path);
+            let parent = tops.iter()
+                .filter(|(k, _, p, _)| k != key && here.starts_with(canon(p)))
+                .max_by_key(|(_, _, p, _)| canon(p).components().count())
+                .map(|(k, _, _, _)| top_row(k));
+            let meta = Meta { folder: Some(name.clone()), parent, top_order: Some(i as u64 + 1), modified, created, opened, ..Default::default() };
+            entries.push(Entry { id: top_row(key), meta, title: name.clone(), icon: None, body: Default::default(), props: None, reminders: vec![], links: vec![], note: None, top: key.clone(), tags: vec![], aliases: vec![] });
         }
         entries
     }

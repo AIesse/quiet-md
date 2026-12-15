@@ -29,6 +29,8 @@ pub enum EditorEvent {
     FolderOps(std::path::PathBuf, Entity<crate::table::BaseState>, Vec<fdl_core::table::folder::Change>),
     /// An Obsidian `.base`'s row opened: the page at that path.
     OpenPath(std::path::PathBuf),
+    /// 登记表「原件」: open the PDF's archive folder in the app and highlight that file.
+    LocateOriginal(std::path::PathBuf),
     /// ⌘S: write to disk now instead of waiting for the autosave debounce.
     Save,
     /// Toolbar 更多 → 文档库内搜索: the search dialog with this query.

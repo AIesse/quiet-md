@@ -10,14 +10,11 @@ fn label(s: &str) -> String { crate::settings::label(s) }
 
 /// The tools of a view as icons (a set one blue with its count), each with its tip:
 /// 添加记录 when `add`, then 字段配置, 筛选, 分组, 排序, 行高 and 填色.
+#[allow(unused_variables)]
 fn tool_icons(v: &TableView, t: &Table, view: &View, add: bool, cx: &Context<TableView>) -> Div {
-    let o = &view.opts;
-    let hidden = o.hidden.iter().filter(|f| t.field(**f).is_some()).count();
-    let mut tools: Vec<(&'static str, &'static str, &'static str, usize, panels::Kind)> = vec![
-        ("tb-t-fields", "view-settings", "字段配置", hidden, panels::Kind::Fields), ("tb-t-filter", "text-search", "筛选", o.filter.conds.len(), panels::Kind::Filter),
-        ("tb-t-group", "view-list", "分组", o.groups.len(), panels::Kind::Group), ("tb-t-sort", "sort-down", "排序", o.sorts.len(), panels::Kind::Sort)];
-    tools.push(("tb-t-height", "list", "行高", 0, panels::Kind::RowHeight));
-    tools.push(("tb-t-color", "palette", "填色", o.colors.len(), panels::Kind::Color));
+    // 归档登记表只做「上传 → OCR → 查看」：字段配置 / 筛选 / 分组 / 排序 / 行高 / 填色
+    // 这些表格配置工具用不到，全部隐藏；记录的增删改仍保留（添加记录、撤销、更多）。
+    let tools: Vec<(&'static str, &'static str, &'static str, usize, panels::Kind)> = vec![];
     // the pane's bar (`add`) has room to name its main tools; a page's one line keeps to icons
     let named = |id: &str| add && matches!(id, "tb-t-fields" | "tb-t-filter" | "tb-t-group" | "tb-t-sort" | "tb-t-height" | "tb-t-color");
     let mut row = div().flex_none().flex().items_center().gap(px(4.));
@@ -41,17 +38,14 @@ fn icon_button(id: &'static str, glyph: &'static str, off: bool) -> crate::desig
 /// A file is one table with one view: the pane's chrome is one line. Left, 添加记录; right, 撤销 and
 /// 重做, the view's tools (字段配置 … 填色), 表内搜索, the 「…」 menu (and, for a page's table opened
 /// full, back to the page).
+#[allow(unused_variables)]
 pub(crate) fn bar(v: &TableView, t: &Table, view: &View, cx: &Context<TableView>) -> AnyElement {
     let (can_undo, can_redo) = { let d = &v.state.read(cx).doc; (d.can_undo(), d.can_redo()) };
-    let divider = || div().flex_none().w(px(1.)).h(px(16.)).mx(px(4.)).bg(line());
     let more_open = v.popup_open_from("tb-more");
     let left = crate::design::Button::ghost("tb-add").icon("plus").label(crate::settings::label("添加记录")).on_click(cx.listener(|v, _, window, cx| v.add_record(None, window, cx)));
     let right = div().flex_none().flex().items_center().gap(px(4.))
         .child(icon_button("tb-undo", "undo", !can_undo).on_click(cx.listener(|v, _, _, cx| v.undo(cx))))
         .child(icon_button("tb-redo", "redo", !can_redo).on_click(cx.listener(|v, _, _, cx| v.redo(cx))))
-        .child(divider())
-        .child(tool_icons(v, t, view, true, cx))
-        .child(divider())
         .child(icon_button("tb-find", "search", false).on_click(cx.listener(|v, _, window, cx| v.open_find(window, cx))))
         .child(icon_button("tb-more", "ellipsis", false).has_popup().relative().child(v.anchor("tb-more")).on_click(cx.listener(move |v, _, window, cx| if more_open { v.close_popup(window, cx) } else { v.hang_popup("tb-more", crate::design::Align::End, |v, pos| v.open_popup(pos, Popup::More, cx)) })))
         .when(!v.standalone, |d| d.child(icon_button("tb-collapse", "x", false).tip_above(crate::settings::text("退出全屏"), None).on_click(cx.listener(|_, _, _, cx| cx.emit(TableEvent::Close)))));

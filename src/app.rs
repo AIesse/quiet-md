@@ -25,7 +25,7 @@ const SAVE_DELAY: Duration = Duration::from_millis(500);
 const SAVE_DELAY_WATCHED: Duration = Duration::from_millis(300);
 const SAVE_MAX_DELAY: Duration = Duration::from_secs(2);
 
-actions!(workspace, [NewDoc, OpenFile, OpenFolder, ImportDoc, ImportFolder, ImportFromApps, ToggleSidebar, RevealInSidebar, FocusSearch, FindInDoc, ReplaceInDoc, OpenSettings, OpenAbout, CheckForUpdates, CloseWindow, Quit,
+actions!(workspace, [NewDoc, OpenFile, OpenFolder, ImportDoc, ImportFolder, ImportFromApps, OcrArchive, ToggleSidebar, RevealInSidebar, FocusSearch, FindInDoc, ReplaceInDoc, OpenSettings, OpenAbout, CheckForUpdates, CloseWindow, Quit,
     HideApp, HideOthers, ShowAll, Minimize, Zoom, ToggleFullScreen, ToggleDarkMode]);
 // A confirmation dialog's keys, in its own key context: ↩ is the action button, Esc 取消.
 actions!(confirm, [ConfirmOk, ConfirmCancel]);
@@ -48,51 +48,34 @@ pub fn menus_follow(markdown: bool, undo: (Option<String>, Option<String>), cx: 
 /// The menu bar, in the interface language.
 pub fn set_menus(cx: &mut App) { cx.set_menus(menu_bar(MENU_MARKDOWN.get())); }
 
-/// The menus; for a Markdown file without 提醒, 下划线 and 对齐, which it can't keep.
-fn menu_bar(markdown: bool) -> Vec<Menu> {
+/// 归档专用软件的菜单栏：只留上传识别与查看所必需的几项。
+/// `markdown` 保留在签名里以配合 `menus_follow` 的调用（本软件不再有文档编辑菜单，故不用）。
+fn menu_bar(_markdown: bool) -> Vec<Menu> {
     use crate::settings::tr;
     vec![
         Menu {
-            name: "Quiet".into(),
+            name: "Quiet OCR".into(),
             items: vec![
-                MenuItem::action(tr("关于 Quiet", "About Quiet"), OpenAbout),
-                MenuItem::action(tr("检查更新…", "Check for Updates…"), CheckForUpdates),
-                MenuItem::separator(),
+                MenuItem::action(tr("关于 Quiet OCR", "About Quiet OCR"), OpenAbout),
                 MenuItem::action(tr("设置…", "Settings…"), OpenSettings),
                 MenuItem::separator(),
-                MenuItem::os_submenu(tr("服务", "Services"), SystemMenuType::Services),
-                MenuItem::separator(),
-                MenuItem::action(tr("隐藏 Quiet", "Hide Quiet"), HideApp),
+                MenuItem::action(tr("隐藏 Quiet OCR", "Hide Quiet OCR"), HideApp),
                 MenuItem::action(tr("隐藏其他", "Hide Others"), HideOthers),
                 MenuItem::action(tr("全部显示", "Show All"), ShowAll),
                 MenuItem::separator(),
-                MenuItem::action(tr("退出 Quiet", "Quit Quiet"), Quit),
+                MenuItem::action(tr("退出 Quiet OCR", "Quit Quiet OCR"), Quit),
             ],
             disabled: false,
         },
         Menu {
             name: tr("文件", "File").into(),
             items: vec![
-                MenuItem::action(tr("新建文档", "New Document"), NewDoc),
-                MenuItem::action(tr("新建笔记窗口", "New Note Window"), crate::quick_note::QuickNew),
-                MenuItem::action(tr("打开 Markdown 文件…", "Open Markdown File…"), OpenFile),
-                MenuItem::action(tr("添加文件夹…", "Add Folder…"), OpenFolder),
-                // 打开 uses things where they are; 导入 copies them in: two groups.
+                MenuItem::action(tr("上传 PDF / 图片识别归档…", "Upload PDF / Image to OCR & Archive…"), OcrArchive),
                 MenuItem::separator(),
-                MenuItem::action(tr("导入为文档…", "Import as Document…"), ImportDoc),
-                MenuItem::action(tr("导入文件夹…", "Import Folder…"), ImportFolder),
-                MenuItem::action(tr("从其他应用导入…", "Import from Another App…"), ImportFromApps),
-                MenuItem::separator(),
-                MenuItem::action(tr("新建标签页", "New Tab"), crate::tabs::NewTab),
-                MenuItem::action(tr("重新打开关闭的标签页", "Reopen Closed Tab"), crate::tabs::ReopenClosedTab),
-                MenuItem::separator(),
-                MenuItem::action(tr("关闭标签页", "Close Tab"), crate::tabs::CloseTab),
                 MenuItem::action(tr("关闭窗口", "Close Window"), CloseWindow),
             ],
             disabled: false,
         },
-        // The standard Edit menu: its items act on the focused editor, and
-        // macOS adds 听写 and 表情与符号 to it.
         Menu {
             name: tr("编辑", "Edit").into(),
             items: {
@@ -103,76 +86,12 @@ fn menu_bar(markdown: bool) -> Vec<Menu> {
                     MenuItem::separator(),
                     MenuItem::os_action(tr("剪切", "Cut"), k::Cut, OsAction::Cut),
                     MenuItem::os_action(tr("拷贝", "Copy"), k::Copy, OsAction::Copy),
-                    MenuItem::action(tr("拷贝为 Markdown", "Copy as Markdown"), k::CopyMarkdown),
                     MenuItem::os_action(tr("粘贴", "Paste"), k::Paste, OsAction::Paste),
                     MenuItem::os_action(tr("全选", "Select All"), k::SelectAll, OsAction::SelectAll),
-                    MenuItem::separator(),
-                    MenuItem::action(tr("整理本文空格", "Add Spaces Between Chinese and English"), k::SpaceCjk),
-                    MenuItem::action(tr("格式化 JSON", "Format JSON"), k::FormatJson),
-                    MenuItem::action(tr("压缩 JSON", "Compact JSON"), k::CompactJson),
                 ]
             },
             disabled: false,
         },
-        // 插入 and 格式: the menu-bar home of everything the page's
-        // right-click menu offers, so no action is reachable only by shortcut.
-        Menu {
-            name: tr("插入", "Insert").into(),
-            items: {
-                use crate::editor::keymap as k;
-                let mut items = vec![
-                    MenuItem::action(tr("链接", "Link"), k::Link),
-                    MenuItem::action(tr("表格", "Table"), k::InsertTable),
-                    MenuItem::action(tr("分隔线", "Divider"), k::InsertDivider),
-                ];
-                if !markdown { items.push(MenuItem::action(tr("提醒", "Reminder"), k::InsertReminder)); }
-                items
-            },
-            disabled: false,
-        },
-        Menu {
-            name: tr("格式", "Format").into(),
-            items: {
-                use crate::editor::keymap as k;
-                let mut items = vec![MenuItem::action(tr("粗体", "Bold"), k::Bold), MenuItem::action(tr("斜体", "Italic"), k::Italic)];
-                if !markdown { items.push(MenuItem::action(tr("下划线", "Underline"), k::Underline)); }
-                items.extend([
-                    MenuItem::action(tr("删除线", "Strikethrough"), k::Strike),
-                    MenuItem::action(tr("行内代码", "Inline code"), k::InlineCode),
-                    MenuItem::separator(),
-                    MenuItem::submenu(Menu {
-                        name: tr("转换为", "Turn into").into(),
-                        items: vec![
-                            MenuItem::action(tr("正文", "Text"), k::TurnText),
-                            MenuItem::action(tr("一级标题", "Heading 1"), k::TurnH1),
-                            MenuItem::action(tr("二级标题", "Heading 2"), k::TurnH2),
-                            MenuItem::action(tr("三级标题", "Heading 3"), k::TurnH3),
-                            MenuItem::action(tr("无序列表", "Bulleted list"), k::TurnBullet),
-                            MenuItem::action(tr("有序列表", "Numbered list"), k::TurnOrdered),
-                            MenuItem::action(tr("任务", "Task"), k::TurnTodo),
-                            MenuItem::action(tr("引用", "Quote"), k::TurnQuote),
-                            MenuItem::action(tr("代码块", "Code block"), k::TurnCode),
-                        ],
-                        disabled: false,
-                    }),
-                ]);
-                if !markdown {
-                    items.push(MenuItem::submenu(Menu {
-                        name: tr("对齐", "Align").into(),
-                        items: vec![
-                            MenuItem::action(tr("左对齐", "Align left"), k::AlignLeft),
-                            MenuItem::action(tr("居中对齐", "Align center"), k::AlignCenter),
-                            MenuItem::action(tr("右对齐", "Align right"), k::AlignRight),
-                        ],
-                        disabled: false,
-                    }));
-                }
-                items
-            },
-            disabled: false,
-        },
-        // 显示 (View). Its name per language, not through `tr`: the key 显示 is the verb
-        // "show" in the tables (Mostrar, Afficher…); these are the system's View menus.
         Menu {
             name: {
                 use crate::settings::Lang as L;
@@ -184,23 +103,14 @@ fn menu_bar(markdown: bool) -> Vec<Menu> {
                 MenuItem::action(tr("实际大小", "Actual Size"), crate::zoom::ResetTextZoom),
                 MenuItem::separator(),
                 MenuItem::action(tr("切换深色 / 浅色", "Toggle Dark Mode"), ToggleDarkMode),
-                MenuItem::separator(),
-                // Opening a page leaves the sidebar's folders as they are (#556); this unfolds them to it.
-                MenuItem::action(tr("在侧栏中显示", "Reveal in Sidebar"), RevealInSidebar),
             ],
             disabled: false,
         },
-        crate::nav_history::menu(),
         Menu {
             name: tr("窗口", "Window").into(),
             items: vec![
                 MenuItem::action(tr("最小化", "Minimize"), Minimize),
                 MenuItem::action(tr("缩放", "Zoom"), Zoom),
-                MenuItem::separator(),
-                MenuItem::action(tr("显示上一个标签页", "Show Previous Tab"), crate::tabs::PreviousTab),
-                MenuItem::action(tr("显示下一个标签页", "Show Next Tab"), crate::tabs::NextTab),
-                MenuItem::action(tr("向右分屏", "Split Right"), crate::tabs::SplitRight),
-                MenuItem::action(tr("向下分屏", "Split Down"), crate::tabs::SplitDown),
                 MenuItem::separator(),
                 MenuItem::action(tr("进入 / 退出全屏幕", "Enter / Exit Full Screen"), ToggleFullScreen),
             ],
@@ -506,6 +416,8 @@ pub struct Workspace {
     /// the sidebar fits shows it again.
     pub(crate) sidebar_auto_hidden: bool,
     pub folder_current: Option<String>,
+    /// 登记表「原件 → 定位到所在文件夹」要打开并高亮的 PDF（绝对路径）。
+    pub archive_locate: Option<std::path::PathBuf>,
     /// The 新建 menu open: the folder it creates in, where it hangs, and the "+" it hangs from (its
     /// key), which shows open by that key rather than by matching where it now sits.
     pub create_menu: Option<(Option<String>, Point<Pixels>, SharedString)>,
@@ -897,6 +809,7 @@ impl Workspace {
             sidebar_auto_hidden: false,
             sidebar_drag: false,
             folder_current: None,
+            archive_locate: None,
             create_menu: None,
             create_nav: Default::default(),
             account_menu: None,
@@ -1003,6 +916,15 @@ impl Workspace {
     /// when that is set; the site's live demo always starts there, so
     /// visitors see the whole notebook first.
     fn open_start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // 归档专用软件：启动直接进入《公章印模登记》数据表，不再跳到引导文档/默认文件夹页。
+        if let Some(tid) = self.entries.iter()
+            .find(|e| self.store.kind(&e.id) == crate::store::DocKind::Table && e.title.contains("公章印模登记"))
+            .map(|e| e.id.clone())
+        {
+            self.reveal_in_tree(&tid);
+            self.try_open(&tid, window, cx);
+            return;
+        }
         // iOS starts on a top-level folder's page (`start_top`, picked as the window draws: its folders may still be coming).
         if crate::settings::prefs().start_folder || cfg!(target_family = "wasm") || crate::cloud::sync_first() { self.view = View::Default; return }
         // the tabs and panes the window had when it closed (tabs.rs)
@@ -1233,6 +1155,22 @@ impl Workspace {
         cx.notify();
     }
 
+    /// 登记表「原件 → 定位到所在文件夹」：在软件内打开这个 PDF 所在的归档文件夹
+    /// （它所在的年/月是已注册的顶层文件夹），记住这个文件让页面高亮它。
+    fn locate_original(&mut self, path: &std::path::Path, window: &mut Window, cx: &mut Context<Self>) {
+        let parent = path.parent();
+        // 找父目录对应的顶层文件夹 key：归档年月正是以顶层文件夹注册的。
+        let key = parent.and_then(|dir| self.store.top_folders().into_iter()
+            .find(|(_, _, p, err)| err.is_none() && p == dir)
+            .map(|(k, _, _, _)| k));
+        self.archive_locate = Some(path.to_path_buf());
+        match key {
+            Some(k) => { let row = crate::shared_store::top_row(&k); self.try_open(&row, window, cx); }
+            None => { self.show_view(View::Default, cx); }
+        }
+        cx.notify();
+    }
+
     /// An editor's word about the library, whichever tab it is in: a 数据库's 笔记 cells
     /// (`table::notes`) work on the library directly, and the lists follow.
     fn library_event(&mut self, ev: &EditorEvent, cx: &mut Context<Self>) {
@@ -1377,6 +1315,7 @@ impl Workspace {
             EditorEvent::OpenRelative(url) => this.open_relative(url, window, cx),
             EditorEvent::OpenFile(path) => this.open_attachment(path, window, cx),
             EditorEvent::OpenPath(path) => this.open_local_path(path, "", window, cx),
+            EditorEvent::LocateOriginal(path) => this.locate_original(path, window, cx),
             EditorEvent::FolderOps(dir, state, ops) => this.base_table_ops(dir, state, ops.clone(), window, cx),
             EditorEvent::OpenDoc(id) => this.open(id, window, cx),
             EditorEvent::OpenDocAt(id, ordinal) => this.open_at(id, *ordinal, window, cx),
@@ -2409,6 +2348,15 @@ impl Workspace {
                 .chain(chain.iter().map(|c| (c.1.clone(), Some(c.0.clone())))).collect();
             crumbs = vec![self.crumb_more("crumb-more", path, cx).into_any_element(), sep()];
         }
+        // 归档专用软件：登记表数据表页不显示通用笔记库路径（Quiet Notes › 公章印模登记），
+        // 只留下「数据表」三个字。
+        let archive_table = self.current.as_deref()
+            .and_then(|id| self.entries.iter().find(|e| &e.id == id))
+            .is_some_and(|e| e.meta.kind == crate::store::DocKind::Table && display_title(&e.title).contains("公章印模登记"));
+        if archive_table {
+            crumbs.clear();
+            title = crate::settings::text("数据表").to_string();
+        }
         // A phone: no path, only the title, after the sidebar's button.
         let compact = theme::compact(pane_w);
         if compact {
@@ -2500,6 +2448,15 @@ impl Workspace {
                     .h(px(HEADER_ACTIONS_H)).flex_none()
                     .flex()
                     .items_center()
+                    // 归档软件的主操作：上传 PDF / 图片 → OCR 识别 → 按年月归档，放在顶栏最显眼处。
+                    .when(!compact, |d| d.child(
+                        crate::design::Button::outline("ocr-upload")
+                            .sized(crate::design::ButtonSize::Sm)
+                            .icon("upload")
+                            .label(crate::settings::text("上传识别"))
+                            .tip(crate::settings::tr("上传 PDF 或图片，OCR 识别后归档", "Upload a PDF or image to OCR and archive"), None)
+                            .on_click(cx.listener(|w, _, window, cx| w.open_ocr_archive(window, cx)))
+                    ))
                     // A phone: the outline opens from here (the page has no margin for its button).
                     .when_some(compact.then(|| self.editor.as_ref().and_then(|e| e.read(cx).outline())).flatten(), |d, open| d.child(
                         seg("doc-outline", "catalogue-tree").selected(open)
@@ -2523,12 +2480,7 @@ impl Workspace {
                             // A phone opens it here, not through the action: with nothing focused (an app just opened on iOS) the action reaches no one.
                             .on_click(cx.listener(move |w, _, window, cx| if !compact { window.dispatch_action(Box::new(FocusSearch), cx) } else if w.search_open { w.close_search(window, cx); } else { w.open_search(window, cx); })),
                     )
-                    // 评论 (comments.md 5): the column beside the page (a phone's sheet), with how many are open
-                    .when_some(self.current.is_some().then(|| self.editor.as_ref().map(|e| { let e = e.read(cx); (e.open_comments(), e.comments_shown()) })).flatten(), |d, (n, shown)| d.child(
-                        seg("doc-comments", "comment").selected(shown).children(crate::devtools::anchor_probe("doc-comments")).when(n > 0, |b| b.label(n.to_string()).px(crate::ui::header_label_px()))
-                            .tip(if shown { crate::settings::tr("收起评论", "Hide comments") } else if n > 0 { crate::settings::tr("展开评论", "Show comments") } else { crate::settings::tr("评论", "Comments") }, None)
-                            .on_click(cx.listener(|w, _, window, cx| if let Some(e) = w.editor.clone() { e.update(cx, |e, cx| e.toggle_comments(window, cx)); })),
-                    ))
+                    // 评论按钮已隐藏：本软件专用于 PDF/图片 OCR 识别归档，不需要文档评论功能。
                     .when(self.current.is_some(), |d| {
                         d.child(
                             // No tooltip while its dropdown is open; the menu hangs
@@ -2905,6 +2857,7 @@ impl Render for Workspace {
             .on_action(cx.listener(|w, _: &crate::nav_history::GoUp, window, cx| w.go_up(window, cx)))
             .on_action(cx.listener(|w, _: &NewDoc, window, cx| w.new_doc(window, cx)))
             .on_action(cx.listener(|w, _: &ImportDoc, window, cx| w.open_import(window, cx)))
+            .on_action(cx.listener(|w, _: &OcrArchive, window, cx| w.open_ocr_archive(window, cx)))
             .on_action(cx.listener(|w, _: &OpenFile, window, cx| w.open_file_dialog(window, cx)))
             .on_action(cx.listener(|w, _: &OpenFolder, window, cx| w.open_folder_dialog(window, cx)))
             .on_action(cx.listener(|w, _: &ImportFolder, window, cx| w.open_import_folder(window, cx)))
@@ -3179,23 +3132,21 @@ mod menu_tests {
         out
     }
 
-    /// 文件's import group has what the in-window 导入 menus have: 从其他应用导入… (思源笔记,
-    /// Obsidian, Typora…) next to 导入文件夹.
+    /// 归档专用：文件菜单只留上传识别与关闭，不再有文档导入组。
     #[test]
-    fn the_file_menu_imports_from_other_apps() {
+    fn the_file_menu_only_has_ocr_upload_and_close() {
         let file = names(&menu_bar(false));
-        let at = |n: &str| file.iter().position(|d| d == n).unwrap_or_else(|| panic!("{n}"));
-        assert_eq!(at(tr("从其他应用导入…", "Import from Another App…")), at(tr("导入文件夹…", "Import Folder…")) + 1);
-        assert!(!file.iter().any(|d| d == "导入思源笔记…" || d == "Import from SiYuan…"), "思源笔记 is one of the apps now");
-        assert_eq!(at(tr("导入文件夹…", "Import Folder…")), at(tr("导入为文档…", "Import as Document…")) + 1);
+        assert!(file.iter().any(|d| d == tr("上传 PDF / 图片识别归档…", "Upload PDF / Image to OCR & Archive…")));
+        assert!(file.iter().any(|d| d == tr("关闭窗口", "Close Window")));
+        assert!(!file.iter().any(|d| d == tr("导入文件夹…", "Import Folder…") || d == tr("从其他应用导入…", "Import from Another App…")));
     }
 
+    /// 归档专用：菜单精简后不再有插入 / 格式，两个 markdown 状态结构一致。
     #[test]
-    fn markdown_menus_leave_out_what_markdown_cannot_keep() {
+    fn slim_menus_have_no_document_editing() {
         let (doc, md) = (names(&menu_bar(false)), names(&menu_bar(true)));
-        let gone = [tr("提醒", "Reminder"), tr("下划线", "Underline"), tr("对齐", "Align"), tr("左对齐", "Align left"), tr("居中对齐", "Align center"), tr("右对齐", "Align right")];
-        for n in gone { assert!(doc.iter().any(|d| d == n) && !md.iter().any(|d| d == n), "{n}"); }
-        // Everything else stays, in the same order.
-        assert_eq!(doc.into_iter().filter(|d| !gone.contains(&d.as_str())).collect::<Vec<_>>(), md);
+        assert_eq!(doc, md);
+        assert!(!doc.iter().any(|d| d == tr("插入", "Insert") || d == tr("格式", "Format")));
+        assert!(doc.iter().any(|d| d == tr("切换深色 / 浅色", "Toggle Dark Mode")));
     }
 }

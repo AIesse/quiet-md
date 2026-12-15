@@ -39,7 +39,8 @@ use web_time::Instant;
 
 /// A folder never given a view opens as 瀑布流 when it holds at least this many pictures and
 /// they are at least this share of what it lists besides its folders. `None` turns it off.
-const AUTO: Option<(usize, f32)> = Some((4, 0.5));
+/// 瀑布流选项暂去掉：关闭自动切换，旧的持久化值在 `PageView::of` 里也被忽略。
+const AUTO: Option<(usize, f32)> = None;
 
 /// The 大小 slider: a column this wide at its left end and at its right.
 const SIZE: (f32, f32) = (120., 420.);
@@ -75,7 +76,8 @@ const LABEL_W: f32 = 72.;
 pub(crate) enum PageView { Grid, List, Masonry, Table }
 impl PageView {
     fn key(self) -> &'static str { match self { Self::Grid => "grid", Self::List => "list", Self::Masonry => "masonry", Self::Table => "table" } }
-    fn of(key: &str) -> Option<Self> { match key { "grid" => Some(Self::Grid), "list" => Some(Self::List), "masonry" => Some(Self::Masonry), "table" => Some(Self::Table), _ => None } }
+    // 表格、瀑布流视图已从显示菜单移除；忽略任何旧版本持久化的 table / masonry，回退到宫格/列表。
+    fn of(key: &str) -> Option<Self> { match key { "grid" => Some(Self::Grid), "list" => Some(Self::List), _ => None } }
     pub(crate) fn icon(self) -> &'static str { match self { Self::Grid => "view-grid", Self::List => "view-list", Self::Masonry => "view-masonry", Self::Table => "doc-table" } }
 }
 
@@ -558,9 +560,26 @@ impl Workspace {
     }
 
     /// The first `n` pictures of folder `id` by name and how many it holds, for its card.
+    /// An OCR archive folder holds plain PDFs, which the library never indexes: use their cached
+    /// first-page thumbnails as the folder's cover too, the same paper stack a picture folder gets.
     pub(crate) fn folder_cover(&self, id: &str, n: usize, cx: &mut Context<Self>) -> (Vec<std::sync::Arc<std::path::Path>>, usize) {
-        let Some(pics) = self.picture_dir(id).and_then(|d| self.pictures(&d, false, cx)) else { return (vec![], 0) };
-        (pics.iter().take(n).map(|p| p.path.clone()).collect(), pics.len())
+        let dir = self.picture_dir(id);
+        let pics = dir.as_ref().and_then(|d| self.pictures(d, false, cx));
+        let mut faces: Vec<std::sync::Arc<std::path::Path>> = pics.as_ref().map(|p| p.iter().take(n).map(|p| p.path.clone()).collect()).unwrap_or_default();
+        let mut count = pics.as_ref().map_or(0, |p| p.len());
+        if faces.is_empty() && n > 0 {
+            if let Some(dir) = dir.filter(|d| d.starts_with(crate::ocr_engine::archive_root())) {
+                let mut pdfs: Vec<PathBuf> = std::fs::read_dir(&dir).into_iter().flatten().flatten().map(|e| e.path())
+                    .filter(|p| p.is_file() && p.extension().and_then(|s| s.to_str()).is_some_and(|s| s.eq_ignore_ascii_case("pdf")))
+                    .collect();
+                pdfs.sort();
+                count += pdfs.len();
+                for pdf in pdfs.into_iter().take(n) {
+                    if let Some(thumb) = crate::ocr_engine::ensure_thumbnail(&pdf) { faces.push(std::sync::Arc::from(thumb.as_path())); }
+                }
+            }
+        }
+        (faces, count)
     }
 
     /// 显示's 瀑布流 settings, under its views: 大小 and 间距 with their values (a double click resets one), 显示子文件夹里的图片, and 恢复默认.

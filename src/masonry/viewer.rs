@@ -11,6 +11,7 @@ use crate::sidebar_drag::Fade;
 use crate::theme;
 use crate::ui::{ROW_RADIUS, TipExt, icon};
 use gpui::{prelude::FluentBuilder, *};
+use std::path::PathBuf;
 use std::rc::Rc;
 use web_time::Instant;
 
@@ -30,6 +31,8 @@ const SWIPE: f32 = 70.;
 
 pub(crate) struct Viewer {
     pics: Rc<Vec<Pic>>,
+    /// Original PDF paths, for archive previews: a click on another card switches to it.
+    keys: Rc<Vec<SharedString>>,
     /// The pictures in the page's order (indices into `pics`), and the one shown.
     order: Rc<Vec<usize>>,
     ix: usize,
@@ -96,6 +99,34 @@ fn lerp(a: [f32; 4], b: [f32; 4], t: f32) -> [f32; 4] { std::array::from_fn(|i| 
 fn rect(b: Bounds<Pixels>) -> [f32; 4] { [f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height)] }
 
 impl Workspace {
+    /// Preview archived PDFs in Quiet's own viewer: their cached first pages are fed to the
+    /// same lightbox a 瀑布流 picture uses, so ← →, zoom, pan and Esc work without ever
+    /// handing the file to the system's PDF app.
+    pub(crate) fn open_archive_pdfs(&mut self, pdfs: &[PathBuf], at: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let left = (f32::from(window.viewport_size().width) - self.pane_w(window)).max(0.);
+        if pdfs.is_empty() { return }
+        let secs = |p: &PathBuf| std::fs::metadata(p).ok().and_then(|m| m.modified().ok())
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs()).unwrap_or(0);
+        let pics: Vec<Pic> = pdfs.iter().map(|p| {
+            let thumb = crate::ocr_engine::ensure_preview(p)
+                .or_else(|| crate::ocr_engine::ensure_thumbnail(p))
+                .unwrap_or_else(|| p.clone());
+            let (w, h) = image::image_dimensions(&thumb).unwrap_or((0, 0));
+            let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| p.to_string_lossy().into_owned());
+            Pic { path: std::sync::Arc::from(thumb.as_path()), name, w, h, modified: secs(p), created: secs(p) }
+        }).collect();
+        let n = pics.len();
+        let at = at.min(n.saturating_sub(1));
+        let order: Vec<usize> = (0..n).collect();
+        // 宫格/列表 have no masonry canvas to record the content's left edge; measure
+        // it here so the lightbox covers the page, not the sidebar.
+        self.folder_page.masonry.left.set(left);
+        self.open_picture("", Rc::new(pics), Rc::new(order), at, None, window, cx);
+        if let Some(v) = self.folder_page.masonry.viewer.borrow_mut().as_mut() {
+            v.keys = Rc::new(pdfs.iter().map(|p| SharedString::from(p.to_string_lossy().into_owned())).collect());
+        }
+    }
+
     /// Opens picture `at` of `order` (`pics` by the page's order), growing from its card's box `from`.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn open_picture(&mut self, _folder: &str, pics: Rc<Vec<Pic>>, order: Rc<Vec<usize>>, at: usize, from: Option<Bounds<Pixels>>, window: &mut Window, cx: &mut Context<Self>) {
@@ -103,7 +134,7 @@ impl Workspace {
         let focus = mz.viewer.borrow().as_ref().map(|v| v.focus.clone()).unwrap_or_else(|| cx.focus_handle());
         let back = window.focused(cx);
         let col = mz.motion.borrow().decode.0;
-        *mz.viewer.borrow_mut() = Some(Viewer { pics, order, ix: at, open: OPEN.from(0., 1.), closing: false, ended: false, from, slide: SLIDE, leaving: None, zoom: 1., pan: (0., 0.),
+        *mz.viewer.borrow_mut() = Some(Viewer { pics, keys: Rc::new(vec![]), order, ix: at, open: OPEN.from(0., 1.), closing: false, ended: false, from, slide: SLIDE, leaving: None, zoom: 1., pan: (0., 0.),
             last: Instant::now(), focus: focus.clone(), back, press: None, moved: false, swipe: (0., Instant::now()), col, tint: None });
         window.focus(&focus, cx);
         cx.notify();
@@ -159,6 +190,31 @@ impl Workspace {
         v.zoom = if v.zoom > 1.01 { 1. } else { (1. / s).max(1.) };
         v.pan = (0., 0.);
         cx.notify();
+    }
+
+    /// The same viewer, for a folder page not in 瀑布流 (its 宫格 and 列表 views).
+    /// A finished close animation must be dropped here: 瀑布流 clears it in its own
+    /// render, but 宫格/列表 have no such pass, and a leftover layer would keep
+    /// swallowing clicks on the cards underneath.
+    pub(crate) fn render_archive_viewer(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let stale = self.folder_page.masonry.viewer.borrow().as_ref().is_some_and(|v| v.ended);
+        if stale { *self.folder_page.masonry.viewer.borrow_mut() = None; }
+        self.render_viewer(window, cx)
+    }
+
+    /// A click on the glass while previewing archive PDFs moves to the next one
+    /// (wrapping at the end), so the cards behind it stay usable. Ordinary pictures
+    /// keep the old click-to-close behaviour.
+    fn archive_next(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
+        let (ix, n) = {
+            let slot = self.folder_page.masonry.viewer.borrow();
+            let Some(v) = slot.as_ref().filter(|v| !v.keys.is_empty() && !v.closing) else { return false };
+            (v.ix, v.keys.len())
+        };
+        if n < 2 { return false }
+        let d = if ix + 1 < n { 1 } else { -(n as isize - 1) };
+        self.picture_go(d, window, cx);
+        true
     }
 
     /// The viewer over the window, while open or closing.
@@ -254,7 +310,12 @@ impl Workspace {
                 .child(icon("folder", 18., white)).cursor_pointer().hover(|s| s.bg(theme::rgbaf(255, 255, 255, 0.16)))
                 .on_mouse_down(MouseButton::Left, move |_, _, cx| { cx.stop_propagation(); cx.reveal_path(&path); }));
         let pill = div().absolute().bottom(px(20.)).left_0().w(px(vw)).flex().justify_center().opacity(chrome).child(pill);
-        let title = format!("{}{}", cur.name, if cur.w > 0 { format!("  ·  {} × {}", cur.w, cur.h) } else { String::new() });
+        // HIG Writing › Be clear. For an archived PDF the numbers below are the cached
+        // preview PNG's pixels, not the document's page size — a meaningless detail
+        // for a filing task, so show just the name. Real pictures keep their dimensions.
+        let title = if v.keys.is_empty() {
+            format!("{}{}", cur.name, if cur.w > 0 { format!("  ·  {} × {}", cur.w, cur.h) } else { String::new() })
+        } else { cur.name.clone() };
         let title = div().absolute().top(px(26.)).left(px(80.)).right(px(80.)).flex().justify_center().opacity(chrome)
             .child(div().max_w_full().overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(px(13.)).line_height(px(20.)).text_color(theme::rgbaf(255, 255, 255, 0.85)).child(title));
         // the glass takes the picture's colour, easing over as the pictures turn
@@ -292,8 +353,10 @@ impl Workspace {
                 if v.zoom > 1. { v.pan = (pan.0 + f32::from(d.x), pan.1 + f32::from(d.y)); cx.notify(); }
             }))
             .on_mouse_up(MouseButton::Left, cx.listener(|w, _: &MouseUpEvent, window, cx| {
-                // a click without a drag, on the picture or around it, closes
+                // a click without a drag closes; in an archive preview it turns to the
+                // next PDF instead, so clicking the dimmed cards below has an effect.
                 let click = w.folder_page.masonry.viewer.borrow_mut().as_mut().is_some_and(|v| v.press.take().is_some() && !v.moved);
+                if click && w.archive_next(window, cx) { return }
                 if click { w.close_picture(window, cx); }
             }))
             .on_scroll(cx.listener(|w, ev: &ScrollEvent, window, cx| {

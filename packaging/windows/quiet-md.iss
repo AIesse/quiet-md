@@ -68,6 +68,8 @@ Name: "addtopath"; Description: "Add the quiet command to PATH (for the terminal
 Source: "{#AppSource}\quiet_md.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#AppSource}\quiet.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#AppSource}\vcruntime140.dll"; DestDir: "{app}"; Flags: ignoreversion
+; Bundled offline OCR helpers (Tesseract + Poppler), when present. skipif... keeps stock builds working.
+Source: "{#AppSource}\tools\*"; DestDir: "{app}\tools"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
 ; The web build for Quiet in an agent's side panel (`quiet mcp --app` looks in web beside quiet_md.exe), when packaged with it.
 Source: "{#AppSource}\web\*"; DestDir: "{app}\web"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
 Source: "..\..\LICENSE"; DestDir: "{app}"

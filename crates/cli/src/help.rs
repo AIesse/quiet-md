@@ -52,6 +52,7 @@ pub const HELP: &str = "quiet — read, search, edit and script a Quiet library
   quiet revert CHANGE | --batch ID       undo a change, or an agent's whole round, as a new change
   quiet trash [purge NAME…|empty] | quiet untrash NAME…   the trash
   quiet import PATH… [--in FOLDER]       files, a folder of notes, 思源笔记
+  quiet ocr IMAGE|PDF [--template general|seal] [--in FOLDER]   OCR into an archived note
   quiet settings [--trash-days N] [--history-limit N]   a top-level folder's settings
   quiet assets [clean [NAME…]]           pictures and files no document uses
 
@@ -464,6 +465,16 @@ skipped; or 思源笔记 (a workspace, its data folder, a notebook, a .sy.zip),
 several notebooks inside one folder, each database a 数据表 (related ones in
 one file), with a report of what changed form (siyuan in the JSON: degraded,
 block_refs, broken_refs, tables, table_losses, databases …)."),
+    (&["ocr"], "quiet ocr IMAGE|PDF [--template general|seal] [--in FOLDER] [--title TITLE]
+
+Recognizes a picture, or the first page of a PDF, into a new note; the original
+is copied beside it as an attachment. macOS uses the system Vision framework
+(accurate Chinese, no model download); other platforms use an installed
+`tesseract` with chi_sim. --template general (default) archives the recognized
+text; --template seal fills the 42 fields of the 淄博公章印模登记表 into a
+grouped table, leaving unread fields blank. Handwritten signatures and dates
+are left blank rather than filled with a guess. Use --json for the box/field
+counts and the engine name."),
     (&["settings"], "quiet settings [--in FOLDER] [--trash-days N] [--history-limit N] [--set KEY=VALUE]…
 
 设置 › 文档库 for each top-level folder (or the one --in names): how many days

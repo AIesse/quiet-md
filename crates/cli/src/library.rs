@@ -202,6 +202,62 @@ impl Session {
         self.pending.push(Pending::Import { top, path: path.clone(), folder: Some(to).filter(|t| !t.is_empty()) });
         Ok(json!({ "path": path.display().to_string(), "import": how, "to": shown }))
     }
+
+    /// `quiet ocr FILE [--template seal]`: recognize a picture or the first page
+    /// of a PDF into a note. The boxes come from the platform engine; the core
+    /// turns them into plain text or the 42 seal fields. The original is copied
+    /// beside the note as an attachment. Like `import`, this is shell-only and
+    /// commits with the session, so a failed write leaves the library alone.
+    pub(crate) fn ocr(&mut self, a: &Value) -> R<Value> {
+        if self.sandbox { return Err(fail("sandbox", "a script cannot read files outside the library").hint("run `quiet ocr FILE` from the shell")); }
+        let path = std::path::absolute(need(a, "path")?).map_err(|e| fail("bad_args", e.to_string()))?;
+        if !path.is_file() { return Err(fail("not_found", format!("no file {}", path.display()))); }
+        let template = arg(a, "template").unwrap_or("general");
+        if !matches!(template, "general" | "seal") {
+            return Err(fail("bad_args", "--template is general or seal").hint("`quiet help ocr`"));
+        }
+        let (top, folder) = self.landing(arg(a, "folder"))?;
+        let to = self.folder_rel(folder.as_deref());
+
+        // Vision/Tesseract read an image; a PDF's first page is rasterized first.
+        let (image, cleanup) = crate::ocr::as_image(&path)?;
+        let boxes = crate::ocr::recognize(&image)?;
+        let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("OCR").trim().to_string();
+        let title = arg(a, "title").map(str::to_string).unwrap_or_else(|| match template {
+            "seal" => format!("公章印模登记 {stem}"),
+            _ => stem.clone(),
+        });
+
+        // Copy the original beside where the note will live and reference it from
+        // the note, so the archive keeps its evidence. A short hash avoids clashes.
+        let folder_dir = self.top_dir(&top).join(to.trim_matches('/'));
+        let tag = sha1_smol::Sha1::from(format!("{}\0{}", path.display(), fdl_core::time::now_ms())).digest().to_string();
+        let ext = image.extension().and_then(|e| e.to_str()).unwrap_or("png");
+        let asset_name = format!("{}-{stem}.{ext}", &tag[..8]);
+        let _ = std::fs::create_dir_all(&folder_dir);
+        let asset_saved = std::fs::copy(&image, folder_dir.join(&asset_name)).is_ok();
+        let img_ref = asset_saved.then_some(asset_name.as_str());
+
+        let (md, filled) = if template == "seal" {
+            let fields = fdl_core::ocr::map_fields(&boxes);
+            let filled = fields.len();
+            (fdl_core::ocr::seal_markdown(&title, &fields, img_ref), filled)
+        } else {
+            let mut md = fdl_core::ocr::general_markdown(&stem, &fdl_core::ocr::plain_text(&boxes));
+            if let Some(r) = img_ref { md.push_str(&format!("\n## 原件\n\n![]({r})\n")); }
+            (md, 0usize)
+        };
+
+        let shown = self.full_path(&top, &to);
+        self.pending.push(Pending::OcrArchive {
+            top: top.clone(), title: title.clone(), folder: Some(to).filter(|t| !t.is_empty()), md,
+        });
+        if let Some(p) = cleanup { let _ = std::fs::remove_file(p); }
+        Ok(json!({
+            "title": title, "ocr": crate::ocr::backend_name(), "template": template,
+            "boxes": boxes.len(), "fields": filled, "to": shown, "source": path.display().to_string()
+        }))
+    }
 }
 
 /// What `quiet import` brings in at commit: a file, a folder of notes as a folder (its

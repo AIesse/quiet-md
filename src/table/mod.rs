@@ -391,6 +391,8 @@ pub enum TableEvent {
     OpenNote(String),
     /// 文件夹表: open this page (a row's).
     OpenPage(PathBuf),
+    /// 登记表「原件」: open the PDF's archive folder in the app and highlight the file.
+    LocateOriginal(PathBuf),
     /// 笔记: a note was made, trashed or restored; the library's lists are stale.
     LibraryChanged,
     /// 笔记: the note in the record panel was saved.
