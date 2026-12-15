@@ -39,6 +39,7 @@ fn helper(bundle: &str, rel: &str) -> String {
 }
 
 #[cfg(not(target_os = "windows"))]
+#[allow(dead_code)]
 fn helper(_bundle: &str, rel: &str) -> String {
     Path::new(rel).file_name().unwrap_or_default().to_string_lossy().trim_end_matches(".exe").to_string()
 }
@@ -54,10 +55,12 @@ pub(crate) fn as_image(path: &Path) -> anyhow::Result<(PathBuf, Option<PathBuf>)
 
     let tmp = std::env::temp_dir().join(format!("quiet-ocr-{}-{}.png", std::process::id(), fdl_core::time::now_ms()));
     #[cfg(target_os = "macos")]
-    let tool = ("sips", vec!["-s", "format", "png", "-o", tmp.to_str().unwrap_or(""), path.to_str().unwrap_or("")]);
+    let tool = ("sips".to_string(), vec!["-s", "format", "png", "-o", tmp.to_str().unwrap_or(""), path.to_str().unwrap_or("")]);
     #[cfg(not(target_os = "macos"))]
-    let tool = (helper("poppler", "Library/bin/pdftoppm.exe"), vec!["-f", "1", "-l", "1", "-singlefile", "-png", "-r", "200", path.to_str().unwrap_or(""), tmp.with_extension("").to_str().unwrap_or("")]);
-    let out = std::process::Command::new(tool.0).args(&tool.1).output()
+    let stem = tmp.with_extension("");
+    #[cfg(not(target_os = "macos"))]
+    let tool = (helper("poppler", "Library/bin/pdftoppm.exe"), vec!["-f", "1", "-l", "1", "-singlefile", "-png", "-r", "200", path.to_str().unwrap_or(""), stem.to_str().unwrap_or("")]);
+    let out = std::process::Command::new(&tool.0).args(&tool.1).output()
         .map_err(|e| anyhow::anyhow!("无法转换 PDF 首页（{}）：{e}", tool.0))?;
     anyhow::ensure!(out.status.success() && tmp.exists(), "无法读取 PDF 首页：{}", String::from_utf8_lossy(&out.stderr).trim());
     Ok((tmp.clone(), Some(tmp)))
@@ -85,12 +88,14 @@ pub(crate) fn ensure_thumbnail(pdf: &Path) -> Option<PathBuf> {
     if fresh { return Some(thumb); }
     if let Some(parent) = thumb.parent() { let _ = std::fs::create_dir_all(parent); }
     #[cfg(target_os = "macos")]
-    let tool = ("sips", vec!["-s", "format", "png", "-Z", "480", "-o",
+    let tool = ("sips".to_string(), vec!["-s", "format", "png", "-Z", "480", "-o",
         thumb.to_str().unwrap_or(""), pdf.to_str().unwrap_or("")]);
     #[cfg(not(target_os = "macos"))]
+    let stem = thumb.with_extension("");
+    #[cfg(not(target_os = "macos"))]
     let tool = (helper("poppler", "Library/bin/pdftoppm.exe"), vec!["-f", "1", "-l", "1", "-singlefile", "-png", "-r", "72",
-        pdf.to_str().unwrap_or(""), thumb.with_extension("").to_str().unwrap_or("")]);
-    let out = std::process::Command::new(tool.0).args(&tool.1).output().ok()?;
+        pdf.to_str().unwrap_or(""), stem.to_str().unwrap_or("")]);
+    let out = std::process::Command::new(&tool.0).args(&tool.1).output().ok()?;
     if out.status.success() && thumb.exists() { Some(thumb) } else { None }
 }
 
@@ -112,12 +117,14 @@ pub(crate) fn ensure_preview(pdf: &Path) -> Option<PathBuf> {
     if fresh { return Some(preview); }
     if let Some(parent) = preview.parent() { let _ = std::fs::create_dir_all(parent); }
     #[cfg(target_os = "macos")]
-    let tool = ("sips", vec!["-s", "format", "png", "-Z", "1800", "-o",
+    let tool = ("sips".to_string(), vec!["-s", "format", "png", "-Z", "1800", "-o",
         preview.to_str().unwrap_or(""), pdf.to_str().unwrap_or("")]);
     #[cfg(not(target_os = "macos"))]
+    let stem = preview.with_extension("");
+    #[cfg(not(target_os = "macos"))]
     let tool = (helper("poppler", "Library/bin/pdftoppm.exe"), vec!["-f", "1", "-l", "1", "-singlefile", "-png", "-r", "150",
-        pdf.to_str().unwrap_or(""), preview.with_extension("").to_str().unwrap_or("")]);
-    let out = std::process::Command::new(tool.0).args(&tool.1).output().ok()?;
+        pdf.to_str().unwrap_or(""), stem.to_str().unwrap_or("")]);
+    let out = std::process::Command::new(&tool.0).args(&tool.1).output().ok()?;
     if out.status.success() && preview.exists() { Some(preview) } else { None }
 }
 

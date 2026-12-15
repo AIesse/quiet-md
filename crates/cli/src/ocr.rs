@@ -37,6 +37,7 @@ fn helper(bundle: &str, rel: &str) -> String {
 }
 
 #[cfg(not(target_os = "windows"))]
+#[allow(dead_code)]
 fn helper(_bundle: &str, rel: &str) -> String {
     Path::new(rel).file_name().unwrap_or_default().to_string_lossy().trim_end_matches(".exe").to_string()
 }
