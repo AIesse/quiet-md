@@ -12,10 +12,33 @@
 use crate::fail::{R, fail};
 use fdl_core::ocr::Box as TextBox;
 use std::path::Path;
+#[cfg(target_os = "windows")]
+use std::path::PathBuf;
 
 /// Which engine produced the boxes, for the command's JSON output.
 pub fn backend_name() -> &'static str {
     if cfg!(target_os = "macos") { "vision" } else { "tesseract" }
+}
+
+/// Prefer helpers bundled beside the exe (Windows offline package), fall back
+/// to PATH. See src/ocr_engine.rs in the app crate for the matching logic.
+#[cfg(target_os = "windows")]
+fn bundled_dir(name: &str) -> Option<PathBuf> {
+    let dir = std::env::current_exe().ok()?.parent()?.join("tools").join(name);
+    dir.is_dir().then_some(dir)
+}
+
+#[cfg(target_os = "windows")]
+fn helper(bundle: &str, rel: &str) -> String {
+    match bundled_dir(bundle).map(|d| d.join(rel)) {
+        Some(p) if p.is_file() => p.to_string_lossy().into_owned(),
+        _ => Path::new(rel).file_name().unwrap_or_default().to_string_lossy().trim_end_matches(".exe").to_string(),
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn helper(_bundle: &str, rel: &str) -> String {
+    Path::new(rel).file_name().unwrap_or_default().to_string_lossy().trim_end_matches(".exe").to_string()
 }
 
 /// Turn `path` into an image Vision/Tesseract can read: images pass through, a
@@ -30,10 +53,12 @@ pub fn as_image(path: &Path) -> R<(std::path::PathBuf, Option<std::path::PathBuf
 
     let tmp = std::env::temp_dir().join(format!("quiet-ocr-{}-{}.png", std::process::id(), fdl_core::time::now_ms()));
     #[cfg(target_os = "macos")]
-    let tool = ("sips", vec!["-s", "format", "png", "-o", tmp.to_str().unwrap_or(""), path.to_str().unwrap_or("")]);
+    let tool = ("sips".to_string(), vec!["-s", "format", "png", "-o", tmp.to_str().unwrap_or(""), path.to_str().unwrap_or("")]);
     #[cfg(not(target_os = "macos"))]
-    let tool = ("pdftoppm", vec!["-f", "1", "-l", "1", "-singlefile", "-png", "-r", "200", path.to_str().unwrap_or(""), tmp.with_extension("").to_str().unwrap_or("")]);
-    let out = std::process::Command::new(tool.0).args(&tool.1).output()
+    let stem = tmp.with_extension("");
+    #[cfg(not(target_os = "macos"))]
+    let tool = (helper("poppler", "Library/bin/pdftoppm.exe"), vec!["-f", "1", "-l", "1", "-singlefile", "-png", "-r", "200", path.to_str().unwrap_or(""), stem.to_str().unwrap_or("")]);
+    let out = std::process::Command::new(&tool.0).args(&tool.1).output()
         .map_err(|e| fail("ocr", format!("cannot rasterize PDF ({}) : {e}", tool.0)))?;
     if !out.status.success() || !tmp.exists() {
         return Err(fail("ocr", format!("could not read PDF first page: {}", String::from_utf8_lossy(&out.stderr).trim())));
@@ -87,10 +112,18 @@ fn vision(path: &Path) -> R<Vec<TextBox>> { mac::recognize(path) }
 
 #[cfg(not(target_os = "macos"))]
 fn tesseract(path: &Path) -> R<Vec<TextBox>> {
-    let out = std::process::Command::new("tesseract")
+    #[cfg(target_os = "windows")]
+    let tessdata = bundled_dir("tesseract");
+    #[cfg(not(target_os = "windows"))]
+    let tessdata: Option<PathBuf> = None;
+    let mut cmd = std::process::Command::new(helper("tesseract", "tesseract.exe"));
+    if let Some(dir) = tessdata {
+        cmd.env("TESSDATA_PREFIX", dir.join("tessdata"));
+    }
+    let out = cmd
         .arg(path).arg("stdout").arg("-l").arg("chi_sim+eng").arg("--psm").arg("11").arg("tsv")
         .output()
-        .map_err(|e| fail("ocr", format!("tesseract is not installed (macOS uses Vision instead): {e}")))?;
+        .map_err(|e| fail("ocr", format!("cannot run OCR (tesseract): {e}")))?;
     if !out.status.success() {
         return Err(fail("ocr", String::from_utf8_lossy(&out.stderr).trim().to_string()));
     }
