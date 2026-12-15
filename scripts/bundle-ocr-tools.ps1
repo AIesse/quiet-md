@@ -10,36 +10,62 @@ try {
     $tessDst = Join-Path $tools 'tesseract'
     $popDst = Join-Path $tools 'poppler'
     New-Item -ItemType Directory -Force $tessDst, $popDst | Out-Null
-    $tmp = Join-Path $env:TEMP 'quiet-ocr-bundle'
-    New-Item -ItemType Directory -Force $tmp | Out-Null
+
+    # Short, space-free paths: NSIS /D= cannot be quoted and breaks on spaces.
+    $tessExe = 'C:\quiet-tesseract-setup.exe'
+    $tessInstall = 'C:\quiet-tesseract'
+    $installerUrl = 'https://github.com/UB-Mannheim/tesseract/releases/download/v5.4.0.20240606/tesseract-ocr-w64-setup-5.4.0.20240606.exe'
 
     # --- Tesseract (UB Mannheim, includes chi_sim + eng tessdata) ---
-    # Installer is NSIS: /S = silent, /D= = target dir (last, unquoted).
-    $tessExe = Join-Path $tmp 'tesseract-setup.exe'
-    $tessInstall = Join-Path $tmp 'tesseract-install'
     if (!(Test-Path "$tessInstall\tesseract.exe")) {
-        Invoke-WebRequest -Uri 'https://github.com/UB-Mannheim/tesseract/releases/download/v5.4.0.20240606/tesseract-ocr-w64-setup-5.4.0.20240606.exe' -OutFile $tessExe -UseBasicParsing
-        & $tessExe /S /D=$tessInstall
-        # NSIS may take a moment to extract; wait for the binary.
+        Write-Output "Downloading Tesseract installer..."
+        Invoke-WebRequest -Uri $installerUrl -OutFile $tessExe -UseBasicParsing
+        Write-Output ("Installer size: {0:N1} MB" -f ((Get-Item $tessExe).Length / 1MB))
+        # NSIS: /S silent, /D= must be the LAST argument, unquoted, no trailing slash.
+        $p = Start-Process -FilePath $tessExe -ArgumentList "/S /D=$tessInstall" -PassThru -Wait
+        Write-Output "Installer exit code: $($p.ExitCode)"
         for ($i = 0; $i -lt 30 -and !(Test-Path "$tessInstall\tesseract.exe"); $i++) { Start-Sleep -Seconds 1 }
     }
-    if (!(Test-Path "$tessInstall\tesseract.exe")) { throw 'Tesseract did not install' }
+    # Fallback: extract the NSIS archive with 7-Zip (preinstalled on the runner).
+    if (!(Test-Path "$tessInstall\tesseract.exe")) {
+        Write-Output "Silent install failed; extracting installer with 7-Zip..."
+        $7z = "${env:ProgramFiles}\7-Zip\7z.exe"
+        if (!(Test-Path $7z)) { $7z = "${env:ProgramFiles(x86)}\7-Zip\7z.exe" }
+        if (!(Test-Path $7z)) { throw '7-Zip not found for Tesseract extraction fallback' }
+        $extract = 'C:\quiet-tess-extract'
+        New-Item -ItemType Directory -Force $extract | Out-Null
+        & $7z x $tessExe "-o$extract" -y | Out-Null
+        # The payload lives under $extract\`$INSTDIR` (or $extract\`$PLUGINSDIR`); find tesseract.exe.
+        $found = Get-ChildItem $extract -Recurse -Filter 'tesseract.exe' | Select-Object -First 1
+        if ($found) {
+            New-Item -ItemType Directory -Force $tessInstall | Out-Null
+            Copy-Item $found.FullName "$tessInstall\tesseract.exe" -Force
+            Copy-Item (Join-Path $found.Directory.FullName '*.dll') $tessInstall -Force -ErrorAction SilentlyContinue
+            $srcTessdata = Join-Path $found.Directory.FullName 'tessdata'
+            if (Test-Path $srcTessdata) { Copy-Item $srcTessdata (Join-Path $tessInstall 'tessdata') -Recurse -Force }
+        }
+    }
+    if (!(Test-Path "$tessInstall\tesseract.exe")) { throw 'Tesseract did not install or extract' }
+    Write-Output ("Tesseract installed: {0}" -f (Get-ChildItem $tessInstall -File | Select-Object -ExpandProperty Name -First 6))
+
     # Keep the exe, its DLLs and the full tessdata (chi_sim, eng, osd, ...).
     Copy-Item "$tessInstall\tesseract.exe" $tessDst -Force
     Get-ChildItem (Join-Path $tessInstall '*.dll') -ErrorAction SilentlyContinue | Copy-Item -Destination $tessDst -Force
     if (Test-Path (Join-Path $tessInstall 'tessdata')) {
         Copy-Item (Join-Path $tessInstall 'tessdata') (Join-Path $tessDst 'tessdata') -Recurse -Force
     }
-    # Guard: ensure the Chinese model really shipped.
     if (!(Test-Path (Join-Path $tessDst 'tessdata\chi_sim.traineddata'))) {
         throw 'chi_sim.traineddata missing from Tesseract install'
     }
+    Write-Output "chi_sim.traineddata present."
 
     # --- Poppler (pdftoppm for PDF first-page rasterization) ---
-    $popZip = Join-Path $tmp 'poppler.zip'
-    $popSrc = Join-Path $tmp 'poppler-src'
+    $popZip = 'C:\quiet-poppler.zip'
+    $popSrc = 'C:\quiet-poppler-src'
     if (!(Test-Path (Join-Path $popSrc 'Library\bin\pdftoppm.exe'))) {
+        Write-Output "Downloading Poppler..."
         Invoke-WebRequest -Uri 'https://github.com/oschwartz10612/poppler-windows/releases/download/v26.09.0-0/Release-26.09.0-0.zip' -OutFile $popZip -UseBasicParsing
+        Write-Output ("Poppler zip: {0:N1} MB" -f ((Get-Item $popZip).Length / 1MB))
         Expand-Archive -Path $popZip -DestinationPath $popSrc -Force
     }
     $pdftoppm = Get-ChildItem $popSrc -Recurse -Filter 'pdftoppm.exe' | Select-Object -First 1
@@ -49,6 +75,7 @@ try {
     if (Test-Path (Join-Path $libDir 'share')) {
         Copy-Item (Join-Path $libDir 'share') (Join-Path $popDst 'share') -Recurse -Force
     }
+    Write-Output "Poppler pdftoppm bundled."
 
     Write-Output "OCR tools bundled into $tools"
     Get-ChildItem $tools | Select-Object Name, @{N='SizeMB';E={[math]::Round((Get-ChildItem $_.FullName -Recurse -File | Measure-Object Length -Sum).Sum / 1MB, 1)}}
