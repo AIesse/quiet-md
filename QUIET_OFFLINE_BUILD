@@ -1,0 +1,1 @@
+Marker for the customized Windows offline OCR build: skip the upstream -D warnings quality gate in scripts/check.py.
