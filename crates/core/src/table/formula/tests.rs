@@ -381,3 +381,19 @@ fn renaming_a_field_rewrites_only_references() {
     b.tables[0].fields.iter_mut().find(|f| f.id == 100).unwrap().name = "件 数".into();
     assert_eq!(compile(&src, &b.tables[0]).unwrap(), before);
 }
+
+#[test]
+fn status_formula_tracks_attachment_presence() {
+    let mut t = Table { id: 1, name: "t".into(), next_auto: 1, ..Default::default() };
+    let oid = 10; let sid = 11;
+    t.fields.push(Field { id: oid, name: "原件".into(), ty: FieldType::Attachment, opts: FieldOpts::default(), desc: String::new() });
+    t.fields.push(Field { id: sid, name: "登记状态".into(), ty: FieldType::Formula,
+        opts: FieldOpts { formula: "IF(ISBLANK({原件}),\"已删除\",\"正常\")".into(), ..Default::default() }, desc: String::new() });
+    let mut r = Record { id: 100, ..Default::default() };
+    r.set(oid, Value::Files(vec![super::super::model::Attachment { path: "a.pdf".into(), name: "a.pdf".into() }]));
+    let e = compile("IF(ISBLANK({原件}),\"已删除\",\"正常\")", &t).unwrap();
+    let base = Base::default();
+    assert_eq!(eval(&e, &Ctx { base: &base, table: &t, record: &r, now: 0 }), Value::Text("正常".into()));
+    r.set(oid, Value::Files(vec![]));
+    assert_eq!(eval(&e, &Ctx { base: &base, table: &t, record: &r, now: 0 }), Value::Text("已删除".into()));
+}

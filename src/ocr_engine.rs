@@ -243,6 +243,47 @@ fn files_equal(a: &Path, b: &Path) -> bool {
 }
 
 /// A copy in `dir` that never overwrites an earlier original with the same name.
+/// Sanitize one title part so it is safe as a macOS/Windows filename.
+fn title_part(s: &str) -> String {
+    s.trim().chars().map(|c| match c {
+        '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '_',
+        _ => c,
+    }).collect::<String>().trim_matches(|c: char| c == '.' || c.is_whitespace()).to_string()
+}
+
+/// 区县 from 单位详细地址: the leading `淄博高新区 / 周村区 / …县` token, e.g.
+/// 淄博高新区四宝山办事处 → 淄博高新区; 周村区309国道… → 周村区. Empty when absent.
+fn district_of(address: &str) -> String {
+    // 地级市名 + 区/县，止于第一个非汉字或常见分界字。顺序放长后缀在前，避免「淄博高新区」截成「淄博高」。
+    static RE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"^([\p{Han}]{2,8}?)(自治县|高新区|开发区|新区|区|县)").unwrap()
+    });
+    let Some(caps) = RE.captures(address.trim()) else { return String::new() };
+    let (Some(head), Some(tail)) = (caps.get(1), caps.get(2)) else { return String::new() };
+    // 山东省淄博市张店区 → 张店区；淄博高新区 → 淄博高新区
+    let head = head.as_str();
+    let short = head.rsplit(|c| c == '市' || c == '省').next().unwrap_or(head);
+    let short = if short.chars().count() > 4 {
+        short.chars().rev().take(4).collect::<Vec<_>>().into_iter().rev().collect::<String>()
+    } else { short.to_string() };
+    if short.is_empty() { String::new() } else { format!("{short}{}", tail.as_str()) }
+}
+
+/// 上传的 PDF 标题：单位名称（中文）+ 区县 + 备案时间，缺项跳过，全空回退原文件名。
+pub(crate) fn archive_title(values: &std::collections::BTreeMap<String, String>, original: &Path) -> String {
+    let get = |k: &str| values.get(k).map(|s| title_part(s)).filter(|s| !s.is_empty()).unwrap_or_default();
+    let unit = get("单位名称（中文）");
+    let address = values.get("单位详细地址").map(|s| s.as_str()).unwrap_or("");
+    let district = title_part(&district_of(address));
+    let date = get("备案时间");
+    let stem = [unit, district, date].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("-");
+    if stem.is_empty() {
+        original.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "原件".into())
+    } else {
+        format!("{stem}.pdf")
+    }
+}
+
 fn unique_path(dir: &Path, name: &str) -> PathBuf {
     let dst = dir.join(name);
     if !dst.exists() { return dst; }
@@ -422,18 +463,18 @@ pub(crate) fn archive_to_database(
     // name), then create its row.
     let archive = archive_root();
     let (year, month) = recognized_year_month(values);
-    let name = original.file_name().and_then(|s| s.to_str()).unwrap_or("原件");
+    let name = archive_title(values, original);
     let year_dir = archive.join(&year);
     let folder = year_dir.join(&month);
     std::fs::create_dir_all(&folder).map_err(|e| anyhow::anyhow!("创建原件目录失败：{e}"))?;
     let _ = ensure_top_folders(&[&year_dir, &folder], Some(&archive));
-    let dst = unique_path(&folder, name);
+    let dst = unique_path(&folder, &name);
     std::fs::copy(original, &dst).map_err(|e| anyhow::anyhow!("归档原件失败：{e}"))?;
     // Cache the first page so the folder's cards / list rows can show a thumb,
     // and a larger rendering for the in-app preview.
     let _ = ensure_thumbnail(&dst);
     let _ = ensure_preview(&dst);
-    archive_row(values, &dst, name)
+    archive_row(values, &dst, &name)
 }
 
 /// Re-recognize an original that is already filed in the archive (its 数据表 row was
@@ -447,6 +488,37 @@ pub(crate) fn rearchive_to_database(
     let _ = ensure_preview(archived);
     let name = archived.file_name().and_then(|s| s.to_str()).unwrap_or("原件");
     archive_row(values, archived, name)
+}
+
+/// 旧库没有「登记状态」时补上这个计算字段：原件附件被删显示「已删除」，再加回来显示「正常」。
+fn add_status_field(base: &mut fdl_core::table::Base, dirty: &mut fdl_core::table::Dirty) {
+    use fdl_core::table::{BaseOp, Field, FieldOpts, FieldType, Op};
+    let Some(tid) = base.tables.first().map(|t| t.id) else { return };
+    if base.table(tid).is_some_and(|t| t.field_named("登记状态").is_some()) { return }
+    let field = Field {
+        id: base.new_id(), name: "登记状态".into(), ty: FieldType::Formula,
+        opts: FieldOpts { formula: "IF(ISBLANK({原件}),\"已删除\",\"正常\")".into(), ..Default::default() },
+        desc: String::new(),
+    };
+    let at = base.table(tid).map(|t| t.fields.len()).unwrap_or(0);
+    let _ = base.apply(BaseOp::Table(tid, Op::InsertField { at, field, cells: vec![] }), dirty);
+}
+
+/// Startup migration for databases made before the status field existed.
+pub(crate) fn ensure_status_field() {
+    use fdl_core::table::sqlite;
+    let mut db = database_root().join("公章印模登记.sqlite");
+    if !db.is_file() {
+        // 启动时顶层文件夹可能尚未加载：直接在文稿下找已存在的登记表库。
+        if let Some(docs) = dirs::document_dir() {
+            let nested = docs.join("Quiet Notes").join("公章印模登记.sqlite");
+            if nested.is_file() { db = nested; }
+        }
+    }
+    if !db.is_file() { return }
+    let Ok((mut base, mut dirty)) = sqlite::load_marked(&db) else { return };
+    add_status_field(&mut base, &mut dirty);
+    if !dirty.is_clean() { let _ = sqlite::save(&db, &base, &dirty); }
 }
 
 /// Insert one registration row whose 原件 points at `archived` (already on disk).
@@ -486,6 +558,11 @@ fn archive_row(
             id: b.new_id(), name: "原件".into(), ty: FieldType::Attachment,
             opts: Default::default(), desc: String::new(),
         });
+        t.fields.push(Field {
+            id: b.new_id(), name: "登记状态".into(), ty: FieldType::Formula,
+            opts: fdl_core::table::FieldOpts { formula: "IF(ISBLANK({原件}),\"已删除\",\"正常\")".into(), ..Default::default() },
+            desc: String::new(),
+        });
         t.views.push(View {
             id: b.new_id(), name: "表格视图".into(), kind: ViewKind::Grid, ..Default::default()
         });
@@ -500,6 +577,8 @@ fn archive_row(
     // Bring earlier YYYY-MM originals and their database links into the new
     // year/month layout before adding this upload's row.
     let _ = migrate_legacy_archives_in(&archive_root(), &mut base, &mut dirty);
+
+    add_status_field(&mut base, &mut dirty);
 
     let tid = base.tables[0].id;
     // 去重：同一份原件已有一条登记行时不再重复插入（重复点击/重复识别）。
@@ -627,3 +706,60 @@ fn tesseract(path: &Path) -> anyhow::Result<Vec<TextBox>> {
     }
     Ok(boxes)
 }
+
+#[cfg(test)]
+mod title_tests {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn district_from_address() {
+        assert_eq!(district_of("淄博高新区四宝山办事处"), "淄博高新区");
+        assert_eq!(district_of("周村区309国道456.4公里处北旺工业园"), "周村区");
+        assert_eq!(district_of("张店区"), "张店区");
+        assert_eq!(district_of("山东省淄博市"), "");
+    }
+
+    #[test]
+    fn title_uses_unit_district_date() {
+        let mut v = BTreeMap::new();
+        v.insert("单位名称（中文）".into(), "淄博商贸培训学校".into());
+        v.insert("单位详细地址".into(), "淄博高新区四宝山办事处".into());
+        v.insert("备案时间".into(), "2013-11-01".into());
+        assert_eq!(archive_title(&v, Path::new("x.pdf")), "淄博商贸培训学校-淄博高新区-2013-11-01.pdf");
+        v.insert("单位详细地址".into(), "周村区309国道456.4公里处北旺工业园".into());
+        assert_eq!(archive_title(&v, Path::new("x.pdf")), "淄博商贸培训学校-周村区-2013-11-01.pdf");
+        v.clear();
+        assert_eq!(archive_title(&v, Path::new("原件.pdf")), "原件.pdf");
+    }
+}
+
+#[cfg(test)]
+mod status_migration_tests {
+    use super::*;
+    use fdl_core::table::{BaseOp, Field, FieldOpts, FieldType, Op, Record, sqlite};
+
+    #[test]
+    fn adding_status_field_to_existing_db() {
+        let tmp = std::env::temp_dir().join(format!("quiet-status-{}.sqlite", std::process::id()));
+        let _ = std::fs::remove_file(&tmp);
+        let mut b = fdl_core::table::Base::default();
+        let tid = b.new_id();
+        let mut t = fdl_core::table::Table { id: tid, name: "公章印模登记".into(), next_auto: 1, ..Default::default() };
+        t.fields.push(Field { id: b.new_id(), name: "单位名称（中文）".into(), ty: FieldType::Text, opts: FieldOpts::default(), desc: String::new() });
+        t.fields.push(Field { id: b.new_id(), name: "原件".into(), ty: FieldType::Attachment, opts: FieldOpts::default(), desc: String::new() });
+        t.views.push(fdl_core::table::View { id: b.new_id(), name: "表格视图".into(), kind: fdl_core::table::ViewKind::Grid, ..Default::default() });
+        b.tables.push(t);
+        sqlite::create(&tmp, &b).unwrap();
+        let (mut loaded, mut dirty) = sqlite::load_marked(&tmp).unwrap();
+        add_status_field(&mut loaded, &mut dirty);
+        assert!(!dirty.is_clean());
+        sqlite::save(&tmp, &loaded, &dirty).unwrap();
+        let (again, _) = sqlite::load_marked(&tmp).unwrap();
+        let f = again.table(again.tables[0].id).unwrap().field_named("登记状态").unwrap();
+        assert_eq!(f.ty, FieldType::Formula);
+        assert!(f.opts.formula.contains("ISBLANK"));
+        let _ = std::fs::remove_file(&tmp);
+    }
+}
+

@@ -619,6 +619,7 @@ impl Workspace {
         use crate::quick_note::Frame;
         let frame = if !quick { Frame::Main } else if document.is_some() { Frame::Document } else { Frame::Quick };
         crate::settings::load();
+        crate::ocr_engine::ensure_status_field();
         crate::settings::check_fonts(cx);
         // 文档字体's download list shows progress and what arrived.
         cx.observe_global::<crate::font_downloads::Tick>(|ws, cx| if ws.font_menu.is_some() { cx.notify() }).detach();
