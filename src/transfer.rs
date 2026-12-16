@@ -652,6 +652,63 @@ impl Workspace {
         }).detach();
     }
 
+    /// Re-recognize an original PDF that is already filed in the archive but whose
+    /// 登记表 row was deleted. The file stays where it is; a fresh row is inserted.
+    /// Same progress/success toast flow as a normal upload.
+    pub(crate) fn reocr_archived_path(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_menus();
+        if self.still_loading(cx) { return }
+        cx.notify();
+        let progress = crate::settings::tr("正在重新识别…", "Re-recognizing…");
+        let file_name = path.file_name().and_then(|s| s.to_str()).unwrap_or("").to_string();
+        let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("原件").to_string();
+        self.show_toast_with(
+            crate::design::Toast::new(ToastKind::Info, progress)
+                .description(file_name)
+                .lasting(),
+            cx);
+        cx.spawn_in(window, async move |this, cx| {
+            let result = cx.background_executor().spawn(async move {
+                let (image, temp) = crate::ocr_engine::as_image(&path)?;
+                let boxes = crate::ocr_engine::recognize(&image)?;
+                let filled = fdl_core::ocr::map_fields(&boxes);
+                let count = filled.values().filter(|v| !v.is_empty()).count();
+                // The original is already in the archive: insert the row in place,
+                // do not copy the file again.
+                let db = crate::ocr_engine::rearchive_to_database(&filled, &path)
+                    .map(|(name, rows, fresh)| format!("{} · {} 行{}", name, rows, if fresh { " · 新建" } else { "" }))
+                    .unwrap_or_else(|e| format!("数据库写入失败：{e}"));
+                Ok::<_, anyhow::Error>((temp, count, db))
+            }).await;
+            match result {
+                Ok((temp, count, db)) => {
+                    let _ = this.update(cx, |w, cx| {
+                        w.dismiss_progress(&crate::settings::tr("正在重新识别…", "Re-recognizing…"), cx);
+                        w.show_toast_with(
+                            crate::design::Toast::new(
+                                ToastKind::Success,
+                                crate::localized_format!("{} · 已重新生成登记记录", "{} · registration record regenerated", stem),
+                            ).description(crate::localized_format!(
+                                "重新识别完成 · {} / 42 字段（{}） · {}",
+                                "Re-recognition done · {} / 42 fields ({}) · {}",
+                                count, crate::ocr_engine::backend_name(), db)),
+                            cx);
+                    });
+                    if let Some(t) = temp {
+                        std::thread::spawn(move || { let _ = std::fs::remove_file(t); });
+                    }
+                }
+                Err(e) => {
+                    let msg = e.to_string();
+                    let _ = this.update(cx, |w, cx| {
+                        w.dismiss_progress(&crate::settings::tr("正在重新识别…", "Re-recognizing…"), cx);
+                        w.show_toast_kind(ToastKind::Error, &msg, cx);
+                    });
+                }
+            }
+        }).detach();
+    }
+
     /// Import files into `parent` (a folder; None: the top of 我的文档); with
     /// `open`, the last one opens (a drop on a list stays on the list).
     pub(crate) fn import_paths(&mut self, paths: &[PathBuf], parent: Option<String>, open: bool, window: &mut Window, cx: &mut Context<Self>) {

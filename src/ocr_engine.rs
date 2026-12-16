@@ -202,6 +202,33 @@ fn canonical_path(p: &Path) -> PathBuf {
     fdl_core::top_folders::plain(p.canonicalize().unwrap_or_else(|_| p.to_path_buf()))
 }
 
+/// The key an archived file's path is stored under in the row set (forward slashes).
+pub(crate) fn archived_pdf_row_key(pdf: &Path) -> String {
+    canonical_path(pdf).to_string_lossy().replace('\\', "/")
+}
+
+/// Canonical paths (forward slashes) of originals that still have a registration
+/// row pointing at them. The 原件 cell stores the file's absolute path; a PDF on
+/// disk whose path is absent here has had its row deleted. Loaded once per render
+/// so a folder with many originals does not reopen the database for every card.
+pub(crate) fn archived_pdf_row_set() -> std::collections::HashSet<String> {
+    let mut out = std::collections::HashSet::new();
+    let db = database_root().join("公章印模登记.sqlite");
+    if !db.is_file() { return out; }
+    let Ok(base) = fdl_core::table::sqlite::load(&db) else { return out; };
+    let Some(t) = base.tables.iter().find(|t| t.name == "公章印模登记") else { return out; };
+    let Some(fid) = t.field_named("原件").map(|f| f.id) else { return out; };
+    for r in &t.records {
+        if let fdl_core::table::Value::Files(files) = r.get(fid) {
+            for a in files {
+                let got = std::path::Path::new(&a.path);
+                out.insert(archived_pdf_row_key(got));
+            }
+        }
+    }
+    out
+}
+
 /// Whether two files already hold the same bytes (a repeated migration must
 /// not make a `-2` copy of an original it filed on an earlier launch).
 fn files_equal(a: &Path, b: &Path) -> bool {
@@ -387,21 +414,8 @@ pub(crate) fn archive_to_database(
     values: &std::collections::BTreeMap<String, String>,
     original: &Path,
 ) -> anyhow::Result<(String, usize, bool)> {
-    use fdl_core::table::{
-        Attachment, Base, BaseOp, Dirty, Field, FieldType, Op, Record, Table, Value as Cell,
-        View, ViewKind, field, sqlite,
-    };
-
-    let lib_root = database_root();
-    let db = lib_root.join("公章印模登记.sqlite");
-    let now = field::now();
-
-    // Originals go to ~/Documents/公章原件/<年>/<月>/, named from the recognized
-    // 备案时间 (falling back to the current month when blank / handwritten).
-    // Both the year and the month are registered as top-level folder libraries:
-    // Quiet only lists registered folders, and the app nests the month row under
-    // its year. The 原件 cell keeps an absolute path because the archive is
-    // outside the note library; clashes get -2, -3… instead of overwriting an original.
+    // A fresh upload: copy the original into the archive first (with a unique
+    // name), then create its row.
     let archive = archive_root();
     let (year, month) = recognized_year_month(values);
     let name = original.file_name().and_then(|s| s.to_str()).unwrap_or("原件");
@@ -415,7 +429,38 @@ pub(crate) fn archive_to_database(
     // and a larger rendering for the in-app preview.
     let _ = ensure_thumbnail(&dst);
     let _ = ensure_preview(&dst);
-    let rel = dst.to_string_lossy().replace('\\', "/");
+    archive_row(values, &dst, name)
+}
+
+/// Re-recognize an original that is already filed in the archive (its 数据表 row was
+/// deleted). No file copy — the PDF is where it belongs; just write a fresh row
+/// pointing at the existing file. Used by the folder page's 「重新识别」 button.
+pub(crate) fn rearchive_to_database(
+    values: &std::collections::BTreeMap<String, String>,
+    archived: &Path,
+) -> anyhow::Result<(String, usize, bool)> {
+    let _ = ensure_thumbnail(archived);
+    let _ = ensure_preview(archived);
+    let name = archived.file_name().and_then(|s| s.to_str()).unwrap_or("原件");
+    archive_row(values, archived, name)
+}
+
+/// Insert one registration row whose 原件 points at `archived` (already on disk).
+fn archive_row(
+    values: &std::collections::BTreeMap<String, String>,
+    archived: &Path,
+    name: &str,
+) -> anyhow::Result<(String, usize, bool)> {
+    use fdl_core::table::{
+        Attachment, Base, BaseOp, Dirty, Field, FieldType, Op, Record, Table, Value as Cell,
+        View, ViewKind, field, sqlite,
+    };
+
+    let lib_root = database_root();
+    let db = lib_root.join("公章印模登记.sqlite");
+    let now = field::now();
+
+    let rel = archived.to_string_lossy().replace('\\', "/");
 
     let defs = fdl_core::ocr::all_fields();
     let (mut base, mut dirty, fresh) = if db.exists() {
@@ -450,7 +495,7 @@ pub(crate) fn archive_to_database(
 
     // Bring earlier YYYY-MM originals and their database links into the new
     // year/month layout before adding this upload's row.
-    let _ = migrate_legacy_archives_in(&archive, &mut base, &mut dirty);
+    let _ = migrate_legacy_archives_in(&archive_root(), &mut base, &mut dirty);
 
     let tid = base.tables[0].id;
     let rid = base.new_rec_ids(tid, 1)[0];

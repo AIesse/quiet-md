@@ -490,7 +490,9 @@ impl Workspace {
     fn render_archive_pdfs(&self, pdfs: &[std::path::PathBuf], grid: bool, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let heading = div().px(px(24.)).pt(px(4.)).pb(px(8.))
             .text_size(px(12.)).text_color(Theme::text_caption())
-            .child(ui_text(crate::settings::text("归档原件 · 点击在软件内预览")));
+            .child(ui_text(crate::settings::text("归档原件 · 点击预览 · 未登记的可重新识别生成登记记录")));
+        // One database read for the whole folder: which originals still have a row.
+        let row_set = crate::ocr_engine::archived_pdf_row_set();
         let all = std::rc::Rc::new(pdfs.to_vec());
         if grid {
             // 宫格 / 瀑布流: a sheet card with the PDF's first page as its cover.
@@ -510,6 +512,24 @@ impl Workspace {
                 };
                 // 「定位到所在文件夹」选中态：高亮这一张，像列表里被选中的文件。
                 let located = self.archive_locate.as_deref() == Some(path.as_path());
+                // 数据行被删除、原件仍在：标「未登记」并给一键重新识别入口。
+                let orphan = !row_set.contains(&crate::ocr_engine::archived_pdf_row_key(path));
+                let reocr_key = format!("archive-reocr-grid-{i}");
+                let reocr_path = path.clone();
+                let reocr = div().id(SharedString::from(reocr_key)).absolute().top(px(6.)).right(px(6.))
+                    .px(px(8.)).py(px(4.)).rounded(px(6.)).cursor_pointer()
+                    .bg(crate::design::color::accent()).text_color(crate::design::color::accent_foreground())
+                    .text_size(px(11.)).line_height(px(14.))
+                    .shadow(crate::design::shadow::sheet())
+                    .tip_above(crate::settings::tr("重新识别并生成登记记录", "Re-recognize and create a record"), None)
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_mouse_up(MouseButton::Left, cx.listener(move |w, _, window, cx| { cx.stop_propagation(); w.reocr_archived_path(reocr_path.clone(), window, cx); }))
+                    .child(icon("update-arrow", 12., crate::design::color::accent_foreground()))
+                    .child(ui_text(crate::settings::text("重新识别")));
+                let orphan_badge = div().absolute().top(px(6.)).left(px(6.))
+                    .px(px(7.)).py(px(4.)).rounded(px(6.)).text_size(px(11.)).line_height(px(14.))
+                    .bg(crate::design::color::destructive_soft()).text_color(crate::design::color::destructive())
+                    .child(ui_text(crate::settings::text("未登记")));
                 let card = div().w(px(card_w)).flex_none().cursor_pointer().group("archive-card")
                     .on_mouse_up(MouseButton::Left, cx.listener({ let all = all.clone(); move |w, _, window, cx| { w.archive_locate = None; w.open_archive_pdfs(&all, i, window, cx); } }))
                     .child(div().w_full().h(px(cover_h)).relative().rounded(px(7.)).overflow_hidden()
@@ -519,7 +539,9 @@ impl Workspace {
                         // state, the same hairline ring Quiet's own document cards use.
                         .child(div().absolute().inset_0().rounded(px(7.)).border_1()
                             .border_color(if located { crate::design::color::accent() } else { Theme::ring_sheet() })
-                            .when(!located, |d| d.opacity(0.).group_hover("archive-card", |s| s.opacity(1.)))))
+                            .when(!located, |d| d.opacity(0.).group_hover("archive-card", |s| s.opacity(1.))))
+                        .when(orphan, |d| d.child(orphan_badge))
+                        .child(reocr))
                     .child(div().id(SharedString::from(format!("archive-name-grid-{i}"))).mt(px(8.)).px(px(2.)).text_size(px(13.)).line_height(px(18.))
                         .text_color(Theme::text()).overflow_hidden().whitespace_nowrap().text_ellipsis()
                         // HIG Typography: keep truncation to a minimum — reveal the full
@@ -539,12 +561,28 @@ impl Workspace {
                     .flex().items_center().justify_center().child(icon("file-text", 18., Theme::icon())).into_any_element(),
             };
             let located = self.archive_locate.as_deref() == Some(path.as_path());
+            let orphan = !row_set.contains(&crate::ocr_engine::archived_pdf_row_key(path));
+            let reocr_path = path.clone();
+            let reocr = div().id(SharedString::from(format!("archive-reocr-list-{i}")))
+                .flex_none().px(px(9.)).py(px(4.)).rounded(px(6.)).cursor_pointer()
+                .bg(crate::design::color::accent()).text_color(crate::design::color::accent_foreground())
+                .text_size(px(12.)).line_height(px(16.))
+                .tip_above(crate::settings::tr("重新识别并生成登记记录", "Re-recognize and create a record"), None)
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_mouse_up(MouseButton::Left, cx.listener(move |w, _, window, cx| { cx.stop_propagation(); w.reocr_archived_path(reocr_path.clone(), window, cx); }))
+                .child(ui_text(crate::settings::text("重新识别")));
+            let badge = div().flex_none().px(px(7.)).py(px(3.)).rounded(px(5.))
+                .bg(crate::design::color::destructive_soft()).text_color(crate::design::color::destructive())
+                .text_size(px(11.)).line_height(px(14.))
+                .child(ui_text(crate::settings::text("未登记")));
             let row = div().h(px(56.)).px(px(8.)).flex().items_center().gap(px(12.))
                 .rounded(px(8.)).cursor_pointer()
                 .bg(if located { crate::design::color::accent().opacity(0.12) } else { gpui::transparent_black() })
                 .hover(|s| s.bg(Theme::fill_hover()))
                 .child(face)
-                .child(div().id(SharedString::from(format!("archive-name-list-{i}"))).min_w_0().text_size(px(14.)).overflow_hidden().whitespace_nowrap().text_ellipsis().tip_above(&name, None).child(ui_text(name)))
+                .child(div().id(SharedString::from(format!("archive-name-list-{i}"))).min_w_0().flex_1().text_size(px(14.)).overflow_hidden().whitespace_nowrap().text_ellipsis().tip_above(&name, None).child(ui_text(name)))
+                .when(orphan, |d| d.child(badge))
+                .child(reocr)
                 .on_mouse_up(MouseButton::Left, cx.listener({ let all = all.clone(); move |w, _, window, cx| { w.archive_locate = None; w.open_archive_pdfs(&all, i, window, cx); } }));
             rows = rows.child(row);
         }
