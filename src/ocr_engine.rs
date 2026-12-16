@@ -59,7 +59,7 @@ pub(crate) fn as_image(path: &Path) -> anyhow::Result<(PathBuf, Option<PathBuf>)
     #[cfg(not(target_os = "macos"))]
     let stem = tmp.with_extension("");
     #[cfg(not(target_os = "macos"))]
-    let tool = (helper("poppler", "Library/bin/pdftoppm.exe"), vec!["-f", "1", "-l", "1", "-singlefile", "-png", "-r", "200", path.to_str().unwrap_or(""), stem.to_str().unwrap_or("")]);
+    let tool = (helper("poppler", "bin/pdftoppm.exe"), vec!["-f", "1", "-l", "1", "-singlefile", "-png", "-r", "200", path.to_str().unwrap_or(""), stem.to_str().unwrap_or("")]);
     let out = std::process::Command::new(&tool.0).args(&tool.1).output()
         .map_err(|e| anyhow::anyhow!("无法转换 PDF 首页（{}）：{e}", tool.0))?;
     anyhow::ensure!(out.status.success() && tmp.exists(), "无法读取 PDF 首页：{}", String::from_utf8_lossy(&out.stderr).trim());
@@ -93,7 +93,7 @@ pub(crate) fn ensure_thumbnail(pdf: &Path) -> Option<PathBuf> {
     #[cfg(not(target_os = "macos"))]
     let stem = thumb.with_extension("");
     #[cfg(not(target_os = "macos"))]
-    let tool = (helper("poppler", "Library/bin/pdftoppm.exe"), vec!["-f", "1", "-l", "1", "-singlefile", "-png", "-r", "72",
+    let tool = (helper("poppler", "bin/pdftoppm.exe"), vec!["-f", "1", "-l", "1", "-singlefile", "-png", "-r", "72",
         pdf.to_str().unwrap_or(""), stem.to_str().unwrap_or("")]);
     let out = std::process::Command::new(&tool.0).args(&tool.1).output().ok()?;
     if out.status.success() && thumb.exists() { Some(thumb) } else { None }
@@ -122,7 +122,7 @@ pub(crate) fn ensure_preview(pdf: &Path) -> Option<PathBuf> {
     #[cfg(not(target_os = "macos"))]
     let stem = preview.with_extension("");
     #[cfg(not(target_os = "macos"))]
-    let tool = (helper("poppler", "Library/bin/pdftoppm.exe"), vec!["-f", "1", "-l", "1", "-singlefile", "-png", "-r", "150",
+    let tool = (helper("poppler", "bin/pdftoppm.exe"), vec!["-f", "1", "-l", "1", "-singlefile", "-png", "-r", "150",
         pdf.to_str().unwrap_or(""), stem.to_str().unwrap_or("")]);
     let out = std::process::Command::new(&tool.0).args(&tool.1).output().ok()?;
     if out.status.success() && preview.exists() { Some(preview) } else { None }

@@ -58,7 +58,7 @@ pub fn as_image(path: &Path) -> R<(std::path::PathBuf, Option<std::path::PathBuf
     #[cfg(not(target_os = "macos"))]
     let stem = tmp.with_extension("");
     #[cfg(not(target_os = "macos"))]
-    let tool = (helper("poppler", "Library/bin/pdftoppm.exe"), vec!["-f", "1", "-l", "1", "-singlefile", "-png", "-r", "200", path.to_str().unwrap_or(""), stem.to_str().unwrap_or("")]);
+    let tool = (helper("poppler", "bin/pdftoppm.exe"), vec!["-f", "1", "-l", "1", "-singlefile", "-png", "-r", "200", path.to_str().unwrap_or(""), stem.to_str().unwrap_or("")]);
     let out = std::process::Command::new(&tool.0).args(&tool.1).output()
         .map_err(|e| fail("ocr", format!("cannot rasterize PDF ({}) : {e}", tool.0)))?;
     if !out.status.success() || !tmp.exists() {

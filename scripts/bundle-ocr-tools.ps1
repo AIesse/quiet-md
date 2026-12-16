@@ -92,6 +92,9 @@ try {
     if (Test-Path (Join-Path $libDir 'share')) {
         Copy-Item (Join-Path $libDir 'share') (Join-Path $popDst 'share') -Recurse -Force
     }
+    # Runtime lookup in ocr_engine.rs / cli/src/ocr.rs expects tools/poppler/bin/pdftoppm.exe.
+    # Fail the build here if the archive layout ever changes again.
+    if (!(Test-Path (Join-Path $popDst 'bin/pdftoppm.exe'))) { throw 'pdftoppm.exe missing from tools/poppler/bin after bundling' }
     Write-Output "Poppler pdftoppm bundled."
 
     Write-Output "OCR tools bundled into $tools"
