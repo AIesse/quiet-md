@@ -106,6 +106,53 @@ pub const REGIONS: &[(&str, f64, f64, f64, f64)] = &[
     ("确认时间", 1150., 1980., 1500., 2100.),
 ];
 
+/// The older 2012 淄博 form is a different layout: the identity block sits
+/// higher, has no 外文 / 单位类型 cells, and uses 备案公安机关 / 工商执照号 /
+/// 刻制时间 labels. Without a second region table its boxes land in the 2013
+/// regions and the row fills with shifted garbage. Coordinates are measured on
+/// the same REF_W x REF_H page.
+pub const REGIONS_2012: &[(&str, f64, f64, f64, f64)] = &[
+    ("单位名称（中文）", 384., 275., 991., 363.),
+    ("法定代表人", 1246., 275., 1470., 352.),
+    ("法定代表人联系电话", 1215., 352., 1486., 418.),
+    ("单位详细地址", 320., 451., 959., 517.),
+    ("证照号码/文件编号", 1215., 440., 1502., 517.),
+    ("定制公章人", 336., 539., 511., 605.),
+    ("定制公章人身份证号", 703., 539., 1087., 605.),
+    ("定制公章人联系电话", 1215., 539., 1502., 605.),
+    ("刻制公章企业", 336., 627., 719., 682.),
+    ("刻制类型1", 959., 627., 1103., 682.),
+    ("备案时间", 1215., 627., 1486., 682.),
+    ("备案民警", 783., 704., 927., 759.),
+    ("备案机关", 320., 704., 559., 770.),
+    ("备注", 1199., 682., 1518., 748.),
+];
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Template {
+    Seal2013,
+    Seal2012,
+}
+
+/// Pick the region table from the form's own labels. Header OCR is enough most
+/// of the time (2012 says 淄博公章…, 2013 says 淄博市公章…); the distinctive
+/// 2012 field labels make it robust when the header is faint or misread.
+fn detect_template(boxes: &[Box]) -> Template {
+    let has = |needle: &str| boxes.iter().any(|b| b.text.contains(needle));
+    let mut old = 0;
+    let mut new = 0;
+    if has("淄博公章治安管理信息") { old += 3; }
+    if has("备案公安机关") { old += 2; }
+    if has("工商执照") { old += 2; }
+    if has("刻制时间") { old += 2; }
+    if has("新刻或更换") { old += 1; }
+    if has("淄博市公章治安管理信息") { new += 3; }
+    if has("单位类型") { new += 2; }
+    if has("民办非企业") { new += 1; }
+    if has("证照号码") { new += 1; }
+    if old > new { Template::Seal2012 } else { Template::Seal2013 }
+}
+
 fn first_capture(text: &str, pattern: &str) -> Option<String> {
     let re = regex::Regex::new(pattern).ok()?;
     re.captures(text)?.get(0).map(|m| m.as_str().to_string())
@@ -173,7 +220,11 @@ pub fn clean(name: &str, raw: &str) -> String {
 /// import can leave them blank instead of filling a wrong value.
 pub fn map_fields(boxes: &[Box]) -> BTreeMap<String, String> {
     let mut out = BTreeMap::new();
-    for (name, x1, y1, x2, y2) in REGIONS {
+    let regions: &[(&str, f64, f64, f64, f64)] = match detect_template(boxes) {
+        Template::Seal2012 => REGIONS_2012,
+        Template::Seal2013 => REGIONS,
+    };
+    for (name, x1, y1, x2, y2) in regions {
         let (rx1, rx2, ry1, ry2) = (x1 / REF_W, x2 / REF_W, y1 / REF_H, y2 / REF_H);
         let region_h = ry2 - ry1;
         let mut best: Option<(f64, &Box)> = None;
@@ -279,6 +330,19 @@ mod tests {
         let box_ = Box { text: "定州公蜜路认李之角品".into(), x: 300. / REF_W, y: 1985. / REF_H,
                          w: 0.3, h: 60. / REF_H, conf: 0.4 };
         assert!(!map_fields(&[box_]).contains_key("定制公章确认签字"));
+    }
+
+    #[test]
+    fn maps_2012_form_with_own_regions() {
+        let boxes = vec![
+            b("淄博公章治安管理信息（印模）登记表", 0.20, 0.02, 0.50, 0.02),
+            b("备案公安机关", 0.05, 0.32, 0.10, 0.01),
+            b("山东铎丰电气设备有限公司", 0.26, 275. / REF_H, 0.30, 60. / REF_H),
+        ];
+        assert_eq!(detect_template(&boxes), Template::Seal2012);
+        let got = map_fields(&boxes);
+        assert_eq!(got.get("单位名称（中文）").map(String::as_str),
+                   Some("山东铎丰电气设备有限公司"));
     }
 
     #[test]
