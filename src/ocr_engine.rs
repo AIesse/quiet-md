@@ -211,6 +211,10 @@ pub(crate) fn archived_pdf_row_key(pdf: &Path) -> String {
 /// row pointing at them. The 原件 cell stores the file's absolute path; a PDF on
 /// disk whose path is absent here has had its row deleted. Loaded once per render
 /// so a folder with many originals does not reopen the database for every card.
+pub(crate) fn archived_pdf_has_row(pdf: &Path) -> bool {
+    archived_pdf_row_set().contains(&archived_pdf_row_key(pdf))
+}
+
 pub(crate) fn archived_pdf_row_set() -> std::collections::HashSet<String> {
     let mut out = std::collections::HashSet::new();
     let db = database_root().join("公章印模登记.sqlite");
@@ -498,6 +502,22 @@ fn archive_row(
     let _ = migrate_legacy_archives_in(&archive_root(), &mut base, &mut dirty);
 
     let tid = base.tables[0].id;
+    // 去重：同一份原件已有一条登记行时不再重复插入（重复点击/重复识别）。
+    if let Some(t) = base.table(tid) {
+        if let Some(fid) = t.field_named("原件").map(|f| f.id) {
+            let want = archived_pdf_row_key(archived);
+            let exists = t.records.iter().any(|r| match r.get(fid) {
+                Cell::Files(files) => files.iter().any(|a| {
+                    archived_pdf_row_key(std::path::Path::new(&a.path)) == want
+                }),
+                _ => false,
+            });
+            if exists {
+                let rows = t.records.len();
+                return Ok(("公章印模登记.sqlite".into(), rows, fresh));
+            }
+        }
+    }
     let rid = base.new_rec_ids(tid, 1)[0];
     let auto = base.table(tid).map(|t| t.next_auto).unwrap_or(1);
     let mut rec = Record {

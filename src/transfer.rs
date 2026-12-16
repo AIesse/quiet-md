@@ -658,6 +658,12 @@ impl Workspace {
     pub(crate) fn reocr_archived_path(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         self.close_menus();
         if self.still_loading(cx) { return }
+        // 去重：已有登记行的原件不再重复识别/插行（按钮也只对未登记原件显示）。
+        if crate::ocr_engine::archived_pdf_has_row(&path) {
+            self.show_toast_kind(ToastKind::Info,
+                &crate::settings::tr("该原件已有登记记录，未重复生成", "Already registered; no duplicate created"), cx);
+            return;
+        }
         cx.notify();
         let progress = crate::settings::tr("正在重新识别…", "Re-recognizing…");
         let file_name = path.file_name().and_then(|s| s.to_str()).unwrap_or("").to_string();

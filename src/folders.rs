@@ -516,16 +516,16 @@ impl Workspace {
                 let orphan = !row_set.contains(&crate::ocr_engine::archived_pdf_row_key(path));
                 let reocr_key = format!("archive-reocr-grid-{i}");
                 let reocr_path = path.clone();
+                // 图标按钮，悬浮卡片时才出现；只对未登记原件显示，避免重复生成。
                 let reocr = div().id(SharedString::from(reocr_key)).absolute().top(px(6.)).right(px(6.))
-                    .px(px(8.)).py(px(4.)).rounded(px(6.)).cursor_pointer()
-                    .bg(crate::design::color::accent()).text_color(crate::design::color::accent_foreground())
-                    .text_size(px(11.)).line_height(px(14.))
+                    .size(px(24.)).rounded_full().flex().items_center().justify_center().cursor_pointer()
+                    .bg(crate::design::color::accent())
                     .shadow(crate::design::shadow::sheet())
+                    .invisible().group_hover("archive-card", |s| s.visible())
                     .tip_above(crate::settings::tr("重新识别并生成登记记录", "Re-recognize and create a record"), None)
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_mouse_up(MouseButton::Left, cx.listener(move |w, _, window, cx| { cx.stop_propagation(); w.reocr_archived_path(reocr_path.clone(), window, cx); }))
-                    .child(icon("update-arrow", 12., crate::design::color::accent_foreground()))
-                    .child(ui_text(crate::settings::text("重新识别")));
+                    .child(icon("update-arrow", 13., crate::design::color::accent_foreground()));
                 let orphan_badge = div().absolute().top(px(6.)).left(px(6.))
                     .px(px(7.)).py(px(4.)).rounded(px(6.)).text_size(px(11.)).line_height(px(14.))
                     .bg(crate::design::color::destructive_soft()).text_color(crate::design::color::destructive())
@@ -540,8 +540,7 @@ impl Workspace {
                         .child(div().absolute().inset_0().rounded(px(7.)).border_1()
                             .border_color(if located { crate::design::color::accent() } else { Theme::ring_sheet() })
                             .when(!located, |d| d.opacity(0.).group_hover("archive-card", |s| s.opacity(1.))))
-                        .when(orphan, |d| d.child(orphan_badge))
-                        .child(reocr))
+                        .when(orphan, |d| d.child(orphan_badge).child(reocr)))
                     .child(div().id(SharedString::from(format!("archive-name-grid-{i}"))).mt(px(8.)).px(px(2.)).text_size(px(13.)).line_height(px(18.))
                         .text_color(Theme::text()).overflow_hidden().whitespace_nowrap().text_ellipsis()
                         // HIG Typography: keep truncation to a minimum — reveal the full
@@ -563,26 +562,26 @@ impl Workspace {
             let located = self.archive_locate.as_deref() == Some(path.as_path());
             let orphan = !row_set.contains(&crate::ocr_engine::archived_pdf_row_key(path));
             let reocr_path = path.clone();
+            // 图标按钮，悬浮列表行时才出现；只对未登记原件显示。
             let reocr = div().id(SharedString::from(format!("archive-reocr-list-{i}")))
-                .flex_none().px(px(9.)).py(px(4.)).rounded(px(6.)).cursor_pointer()
-                .bg(crate::design::color::accent()).text_color(crate::design::color::accent_foreground())
-                .text_size(px(12.)).line_height(px(16.))
+                .flex_none().size(px(24.)).rounded_full().flex().items_center().justify_center().cursor_pointer()
+                .bg(crate::design::color::accent())
+                .invisible().group_hover("archive-row", |s| s.visible())
                 .tip_above(crate::settings::tr("重新识别并生成登记记录", "Re-recognize and create a record"), None)
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_mouse_up(MouseButton::Left, cx.listener(move |w, _, window, cx| { cx.stop_propagation(); w.reocr_archived_path(reocr_path.clone(), window, cx); }))
-                .child(ui_text(crate::settings::text("重新识别")));
+                .child(icon("update-arrow", 13., crate::design::color::accent_foreground()));
             let badge = div().flex_none().px(px(7.)).py(px(3.)).rounded(px(5.))
                 .bg(crate::design::color::destructive_soft()).text_color(crate::design::color::destructive())
                 .text_size(px(11.)).line_height(px(14.))
                 .child(ui_text(crate::settings::text("未登记")));
             let row = div().h(px(56.)).px(px(8.)).flex().items_center().gap(px(12.))
-                .rounded(px(8.)).cursor_pointer()
+                .rounded(px(8.)).cursor_pointer().group("archive-row")
                 .bg(if located { crate::design::color::accent().opacity(0.12) } else { gpui::transparent_black() })
                 .hover(|s| s.bg(Theme::fill_hover()))
                 .child(face)
                 .child(div().id(SharedString::from(format!("archive-name-list-{i}"))).min_w_0().flex_1().text_size(px(14.)).overflow_hidden().whitespace_nowrap().text_ellipsis().tip_above(&name, None).child(ui_text(name)))
-                .when(orphan, |d| d.child(badge))
-                .child(reocr)
+                .when(orphan, |d| d.child(badge).child(reocr))
                 .on_mouse_up(MouseButton::Left, cx.listener({ let all = all.clone(); move |w, _, window, cx| { w.archive_locate = None; w.open_archive_pdfs(&all, i, window, cx); } }));
             rows = rows.child(row);
         }
